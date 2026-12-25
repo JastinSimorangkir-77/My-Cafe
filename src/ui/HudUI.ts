@@ -1,12 +1,8 @@
-import { QUALITY_PROFILES, type QualityPreset } from '../config/balance';
-import type { HeldItemType } from '../interaction/Interactable';
+import { QUALITY_PROFILES, STOCK_CONFIG, type QualityPreset } from '../config/balance';
+import type { DailyReport, DayPhase, StockKey } from '../core/EconomySystem';
+import type { ActiveOrder } from '../core/OrderSystem';
+import { getHeldLabel, type HeldItemType } from '../interaction/Interactable';
 import type { InteractionTarget } from '../interaction/InteractionSystem';
-
-const HELD_LABELS: Record<HeldItemType, string> = {
-  none: '',
-  cup_empty: 'Membawa: Gelas Kosong',
-  cup_coffee: 'Membawa: Kopi Panas',
-};
 
 export interface HudCallbacks {
   onPlay: () => void;
@@ -14,38 +10,78 @@ export interface HudCallbacks {
   onCycleQuality: () => void;
   onSelectQuality: (preset: QualityPreset) => void;
   onToggleHeadBob: () => void;
+  onToggleShake: () => void;
+  onToggleAudio: () => void;
   onInteractClick: () => void;
+  onOpenPos: () => void;
+  onClosePos: () => void;
+  onBuyStock: (key: StockKey) => void;
+  onTakeLoan: () => void;
+  onDayAction: () => void;
+  onNextDay: () => void;
 }
 
 export class HudUI {
   private readonly moneyEl = document.getElementById('hud-money')!;
   private readonly levelTextEl = document.getElementById('hud-level-text')!;
   private readonly xpFillEl = document.getElementById('hud-xp-fill')!;
+  private readonly dayEl = document.getElementById('hud-day')!;
   private readonly clockEl = document.getElementById('hud-clock')!;
   private readonly ratingEl = document.getElementById('hud-rating')!;
   private readonly holdingEl = document.getElementById('hud-holding')!;
+  private readonly ticketsEl = document.getElementById('order-tickets')!;
+  private readonly brewBarEl = document.getElementById('brew-bar')!;
+  private readonly brewCursorEl = document.getElementById('brew-cursor')!;
   private readonly reticleEl = document.getElementById('reticle')!;
   private readonly promptEl = document.getElementById('interact-prompt')!;
   private readonly promptActionEl = document.getElementById('interact-action')!;
   private readonly promptNameEl = document.getElementById('interact-name')!;
   private readonly promptKeyEl = document.getElementById('interact-key')!;
   private readonly toastEl = document.getElementById('toast')!;
+  private readonly fxLayerEl = document.getElementById('fx-layer')!;
+
   private readonly menuOverlayEl = document.getElementById('overlay-menu')!;
   private readonly playBtn = document.getElementById('btn-play')!;
   private readonly pauseBtn = document.getElementById('btn-pause')!;
+  private readonly posOpenBtn = document.getElementById('btn-pos-open')!;
   private readonly qualityBtn = document.getElementById('btn-quality')!;
   private readonly qualityGroup = document.getElementById('menu-quality-group')!;
   private readonly headBobBtn = document.getElementById('btn-headbob')!;
+  private readonly shakeBtn = document.getElementById('btn-shake')!;
+  private readonly audioBtn = document.getElementById('btn-audio')!;
+
+  private readonly posModalEl = document.getElementById('modal-pos')!;
+  private readonly posTitleEl = document.getElementById('pos-title')!;
+  private readonly posStockGridEl = document.getElementById('pos-stock-grid')!;
+  private readonly posRestockListEl = document.getElementById('pos-restock-list')!;
+  private readonly loanBtn = document.getElementById('btn-loan')!;
+  private readonly dayActionBtn = document.getElementById('btn-day-action')!;
+  private readonly posCloseBtn = document.getElementById('btn-pos-close')!;
+
+  private readonly reportModalEl = document.getElementById('modal-report')!;
+  private readonly reportTitleEl = document.getElementById('report-title')!;
+  private readonly reportRowsEl = document.getElementById('report-rows')!;
+  private readonly nextDayBtn = document.getElementById('btn-next-day')!;
 
   private toastTimer = 0;
+  private displayMoney = 500;
+  private targetMoney = 500;
 
   constructor(callbacks: HudCallbacks, isMobile: boolean) {
     this.promptKeyEl.textContent = isMobile ? 'Tap' : 'E';
 
     this.playBtn.addEventListener('click', () => callbacks.onPlay());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
+    this.posOpenBtn.addEventListener('click', () => callbacks.onOpenPos());
+    this.posCloseBtn.addEventListener('click', () => callbacks.onClosePos());
+    this.loanBtn.addEventListener('click', () => callbacks.onTakeLoan());
+    this.dayActionBtn.addEventListener('click', () => callbacks.onDayAction());
+    this.nextDayBtn.addEventListener('click', () => callbacks.onNextDay());
+
     this.qualityBtn.addEventListener('click', () => callbacks.onCycleQuality());
     this.headBobBtn.addEventListener('click', () => callbacks.onToggleHeadBob());
+    this.shakeBtn.addEventListener('click', () => callbacks.onToggleShake());
+    this.audioBtn.addEventListener('click', () => callbacks.onToggleAudio());
     this.promptEl.addEventListener('click', () => callbacks.onInteractClick());
 
     this.qualityGroup.querySelectorAll('button').forEach((btn) => {
@@ -54,11 +90,72 @@ export class HudUI {
         if (preset) callbacks.onSelectQuality(preset);
       });
     });
+
+    // Build restock buttons once
+    (Object.keys(STOCK_CONFIG.restockPacks) as StockKey[]).forEach((key) => {
+      const pack = STOCK_CONFIG.restockPacks[key];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-secondary';
+      btn.textContent = `${pack.label} — $${pack.price}`;
+      btn.addEventListener('click', () => callbacks.onBuyStock(key));
+      this.posRestockListEl.appendChild(btn);
+    });
   }
 
   public setMenuVisible(visible: boolean, isResume = false): void {
     this.menuOverlayEl.classList.toggle('hidden', !visible);
     this.playBtn.textContent = isResume ? 'Lanjutkan' : 'Mulai Main';
+  }
+
+  public setPosModalVisible(visible: boolean): void {
+    this.posModalEl.classList.toggle('hidden', !visible);
+  }
+
+  public updatePosModal(
+    day: number,
+    phase: DayPhase,
+    stock: Record<StockKey, number>,
+    loanDebt: number,
+    canTakeLoan: boolean
+  ): void {
+    const phaseLabel = phase === 'prep' ? 'Persiapan' : phase === 'open' ? 'Buka' : 'Tutup';
+    this.posTitleEl.textContent = `Hari ${day} • ${phaseLabel}${loanDebt > 0 ? ` (Hutang: $${loanDebt.toFixed(0)})` : ''}`;
+    this.posStockGridEl.innerHTML = `
+      <div class="stock-chip"><span>Biji Kopi</span><span>${stock.beans}</span></div>
+      <div class="stock-chip"><span>Air Panas</span><span>${stock.water}</span></div>
+      <div class="stock-chip"><span>Gelas Takeaway</span><span>${stock.cupTakeaway}</span></div>
+      <div class="stock-chip"><span>Gelas Keramik</span><span>${stock.cupCeramic}</span></div>
+    `;
+    this.loanBtn.classList.toggle('hidden', !canTakeLoan);
+    this.dayActionBtn.textContent = phase === 'prep' ? 'Buka Cafe' : 'Tutup Hari & Laporan';
+  }
+
+  public showDailyReport(report: DailyReport): void {
+    this.reportTitleEl.textContent = `Laporan Laba Rugi — Hari ${report.day}`;
+    const rows: Array<[string, string, boolean?]> = [
+      ['Pesanan Selesai', `${report.ordersServed}`],
+      ['Pelanggan Pergi (Habis Sabar)', `${report.ordersMissed}`],
+      ['Penjualan', `+$${report.sales.toFixed(2)}`],
+      ['Tip Pelanggan', `+$${report.tips.toFixed(2)}`],
+      ['Biaya Restock', `-$${report.stockCost.toFixed(2)}`],
+      ['Kerugian Salah Item', `-$${report.wasteCost.toFixed(2)}`],
+      ['Cicilan Pinjaman', `-$${report.loanRepaid.toFixed(2)}`],
+      ['Sewa Harian', `-$${report.rent.toFixed(2)}`],
+      ['Laba Bersih', `${report.netProfit >= 0 ? '+' : ''}$${report.netProfit.toFixed(2)}`, true],
+      ['Saldo Akhir', `$${report.endingMoney.toFixed(2)} • ★ ${report.endingRating.toFixed(1)}`, true],
+    ];
+    this.reportRowsEl.innerHTML = rows
+      .map(
+        ([k, v, isTotal], idx) =>
+          `<div class="report-row ${isTotal ? 'total' : ''}" style="animation-delay:${idx * 0.08}s"><span>${k}</span><span>${v}</span></div>`
+      )
+      .join('');
+    this.reportModalEl.classList.remove('hidden');
+  }
+
+  public hideDailyReport(): void {
+    this.reportModalEl.classList.add('hidden');
   }
 
   public setQuality(preset: QualityPreset): void {
@@ -74,8 +171,60 @@ export class HudUI {
     this.headBobBtn.setAttribute('aria-pressed', String(enabled));
   }
 
-  public setMoney(amount: number): void {
-    this.moneyEl.textContent = `$${Math.round(amount)}`;
+  public setShakeEnabled(enabled: boolean): void {
+    this.shakeBtn.classList.toggle('active', enabled);
+    this.shakeBtn.textContent = enabled ? 'Aktif' : 'Mati';
+    this.shakeBtn.setAttribute('aria-pressed', String(enabled));
+  }
+
+  public setAudioEnabled(enabled: boolean): void {
+    this.audioBtn.classList.toggle('active', enabled);
+    this.audioBtn.textContent = enabled ? 'Aktif' : 'Mati';
+    this.audioBtn.setAttribute('aria-pressed', String(enabled));
+  }
+
+  public setMoney(amount: number, immediate = false): void {
+    this.targetMoney = amount;
+    if (immediate) {
+      this.displayMoney = amount;
+      this.moneyEl.textContent = `$${Math.round(amount)}`;
+    }
+  }
+
+  public spawnCoinFx(tipText?: string): void {
+    const moneyRect = this.moneyEl.getBoundingClientRect();
+    const startX = window.innerWidth * 0.5;
+    const startY = window.innerHeight * 0.5;
+
+    for (let i = 0; i < 3; i++) {
+      const coin = document.createElement('div');
+      coin.className = 'flying-coin';
+      coin.textContent = '$';
+      coin.style.left = `${startX + (i - 1) * 18}px`;
+      coin.style.top = `${startY + (i - 1) * 8}px`;
+      this.fxLayerEl.appendChild(coin);
+
+      requestAnimationFrame(() => {
+        const dx = moneyRect.left + moneyRect.width / 2 - (startX + (i - 1) * 18);
+        const dy = moneyRect.top + moneyRect.height / 2 - (startY + (i - 1) * 8);
+        coin.style.transform = `translate(${dx}px, ${dy}px) scale(0.5)`;
+        coin.style.opacity = '0.2';
+      });
+      setTimeout(() => coin.remove(), 700);
+    }
+
+    if (tipText) {
+      const pop = document.createElement('div');
+      pop.className = 'tip-popup';
+      pop.textContent = tipText;
+      this.fxLayerEl.appendChild(pop);
+      setTimeout(() => pop.remove(), 1150);
+    }
+  }
+
+  public setDayPhase(day: number, phase: DayPhase): void {
+    const lbl = phase === 'prep' ? 'Persiapan' : phase === 'open' ? 'Buka' : 'Tutup';
+    this.dayEl.textContent = `Hari ${day} • ${lbl}`;
   }
 
   public setLevel(level: number, xpRatio: number): void {
@@ -94,13 +243,44 @@ export class HudUI {
   }
 
   public setHolding(item: HeldItemType): void {
-    if (item === 'none') {
+    const label = getHeldLabel(item);
+    if (!label) {
       this.holdingEl.classList.add('hidden');
       this.holdingEl.textContent = '';
     } else {
       this.holdingEl.classList.remove('hidden');
-      this.holdingEl.textContent = HELD_LABELS[item];
+      this.holdingEl.textContent = `Membawa: ${label}`;
     }
+  }
+
+  public setBrewProgress(active: boolean, progress: number): void {
+    this.brewBarEl.classList.toggle('hidden', !active);
+    if (active) {
+      this.brewCursorEl.style.left = `${Math.max(0, Math.min(100, progress * 100))}%`;
+    }
+  }
+
+  public updateOrders(orders: ActiveOrder[]): void {
+    const visible = orders.slice(0, 4);
+    this.ticketsEl.innerHTML = visible
+      .map((o) => {
+        const ratio = Math.max(0, Math.min(100, (o.patienceLeft / o.patienceMax) * 100));
+        const drinkName = o.drink === 'espresso' ? 'Espresso' : 'Americano';
+        const tag = o.type === 'takeaway' ? 'Takeaway' : o.tableId === 'table-1' ? 'Meja 1' : 'Meja 2';
+        const barColor = ratio > 55 ? '#7A8B6F' : ratio > 25 ? '#CFA052' : '#C4663F';
+        return `
+          <div class="ticket-card">
+            <div class="ticket-top">
+              <span>${o.customerName}</span>
+              <span class="ticket-tag ${o.type === 'dine_in' ? 'dine' : ''}">${tag}</span>
+            </div>
+            <div class="ticket-drink">${drinkName}</div>
+            <div class="ticket-status">Status: ${o.status}</div>
+            <div class="ticket-bar"><div class="ticket-bar-fill" style="width:${ratio}%;background:${barColor}"></div></div>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   public setInteractionTarget(target: InteractionTarget | null): void {
@@ -109,14 +289,13 @@ export class HudUI {
       this.promptEl.classList.add('hidden');
       return;
     }
-
     this.reticleEl.classList.add('active');
     this.promptActionEl.textContent = target.verb;
     this.promptNameEl.textContent = target.interactable.label;
     this.promptEl.classList.remove('hidden');
   }
 
-  public showToast(message: string, duration = 2.4): void {
+  public showToast(message: string, duration = 2.6): void {
     this.toastEl.textContent = message;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = duration;
@@ -128,6 +307,12 @@ export class HudUI {
       if (this.toastTimer <= 0) {
         this.toastEl.classList.add('hidden');
       }
+    }
+
+    // Roll-up angka uang halus
+    if (Math.abs(this.targetMoney - this.displayMoney) > 0.05) {
+      this.displayMoney += (this.targetMoney - this.displayMoney) * Math.min(1, dt * 8);
+      this.moneyEl.textContent = `$${Math.round(this.displayMoney)}`;
     }
   }
 }

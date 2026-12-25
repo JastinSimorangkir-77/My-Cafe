@@ -1,10 +1,17 @@
+import type * as THREE from 'three';
 import './styles/main.css';
+import { AudioManager } from './audio/AudioManager';
 import {
+  BREW_TIMING,
+  CUSTOMER_CONFIG,
   ECONOMY_CONFIG,
+  RECIPES,
   TIME_CONFIG,
   xpForNextLevel,
+  type DrinkId,
   type QualityPreset,
 } from './config/balance';
+import { EconomySystem, type StockKey } from './core/EconomySystem';
 import { Engine } from './core/Engine';
 import { EventBus } from './core/EventBus';
 import {
@@ -13,15 +20,28 @@ import {
   isMobileLike,
   triggerHaptic,
 } from './core/GraphicsSettings';
+import { OrderSystem, type BrewQuality } from './core/OrderSystem';
 import { ParticleSystem } from './effects/ParticleSystem';
 import { InputManager } from './input/InputManager';
-import type { HeldItemType, InteractContext } from './interaction/Interactable';
+import {
+  isAmericanoCup,
+  isCeramicCup,
+  isEmptyCup,
+  isEspressoCup,
+  isFinishedDrink,
+  isGroundCup,
+  isTakeawayCup,
+  type HeldItemType,
+  type InteractContext,
+} from './interaction/Interactable';
 import { InteractionSystem } from './interaction/InteractionSystem';
 import { FirstPersonHands } from './player/FirstPersonHands';
 import { PlayerController } from './player/PlayerController';
 import { HudUI } from './ui/HudUI';
 import { MobileControls } from './ui/MobileControls';
 import { buildCafeRoom } from './world/CafeRoom';
+import { CustomerManager } from './world/CustomerManager';
+import { PathfindingGrid } from './world/Pathfinding';
 
 const QUALITY_ORDER: QualityPreset[] = ['low', 'medium', 'high'];
 
@@ -29,8 +49,14 @@ class MyCafeApp {
   private readonly canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   private readonly isMobile = isMobileLike();
   private readonly events = new EventBus();
+  private readonly audio = new AudioManager();
+  private readonly economy = new EconomySystem();
+  private readonly orders = new OrderSystem();
+
   private readonly engine: Engine;
   private readonly cafeRoom: ReturnType<typeof buildCafeRoom>;
+  private readonly pathfinder: PathfindingGrid;
+  private readonly customers: CustomerManager;
   private readonly particles: ParticleSystem;
   private readonly hands: FirstPersonHands;
   private readonly interactions: InteractionSystem;
@@ -40,43 +66,93 @@ class MyCafeApp {
   private readonly mobileControls: MobileControls;
 
   private isPlaying = false;
+  private isModalOpen = false;
   private hasStartedOnce = false;
   private isTabHidden = false;
   private lastTimestamp = 0;
   private rafId = 0;
 
-  // State dasar Fase 1 (akan terhubung ke SaveSchemaV1 di Fase 3)
-  private money: number = ECONOMY_CONFIG.startingMoney;
   private level: number = ECONOMY_CONFIG.startingLevel;
   private xp = 0;
   private rating: number = ECONOMY_CONFIG.startingRating;
   private gameHour: number = TIME_CONFIG.startHour;
   private holding: HeldItemType = 'none';
+  private holdingQuality: BrewQuality | null = null;
+
+  // State brewing aktif
+  private isBrewing = false;
+  private brewProgress = 0;
+  private brewTargetTakeaway = true;
+  private brewSteamTimer = 0;
+
+  // State meja kotor/minum
+  private readonly tableCupState = new Map<string, 'none' | 'drinking' | 'dirty'>([
+    ['table-1', 'none'],
+    ['table-2', 'none'],
+  ]);
+
+  private ticketUiTimer = 0;
 
   constructor() {
     const initialQuality = getDefaultQualityPreset();
     this.engine = new Engine(this.canvas, initialQuality);
 
-    // Bangun ruangan cafe prosedural
-    this.cafeRoom = buildCafeRoom();
+    this.cafeRoom = buildCafeRoom({
+      onDoorToggle: (_open, pos) => this.audio.playDoorBell(pos),
+      onTakeTakeawayCup: (ctx) => this.handleTakeTakeawayCup(ctx),
+      onTakeCeramicCup: (ctx) => this.handleTakeCeramicCup(ctx),
+      onGrindCoffee: (ctx, pos) => this.handleGrind(ctx, pos),
+      onEspressoInteract: (ctx, pos) => this.handleEspresso(ctx, pos),
+      onHotWaterInteract: (ctx, pos) => this.handleHotWater(ctx, pos),
+      onRegisterInteract: (ctx, pos) => this.handleRegister(ctx, pos),
+      onPickupInteract: (ctx, pos) => this.handlePickupServe(ctx, pos),
+      onTableInteract: (tableId, ctx, pos) => this.handleTable(tableId, ctx, pos),
+      onSinkInteract: (ctx, pos) => this.handleSink(ctx, pos),
+      onTrashInteract: (ctx, pos) => this.handleTrash(ctx, pos),
+      getTableCupState: (tableId) => this.tableCupState.get(tableId) ?? 'none',
+      canServeTable: (tableId, holding) => this.canServeTable(tableId, holding),
+      canServePickup: (holding) => this.canServePickup(holding),
+      hasWaitingOrder: () => this.customers.getWaitingOrderCustomer() !== null,
+      isBrewing: () => this.isBrewing,
+      getBrewProgress: () => this.brewProgress,
+    });
     this.engine.scene.add(this.cafeRoom.group);
 
-    // Partikel pooled (uap espresso, grinder, wastafel)
-    this.particles = new ParticleSystem(96);
+    this.pathfinder = new PathfindingGrid(this.cafeRoom.colliders);
+    this.customers = new CustomerManager(this.pathfinder, this.orders, {
+      onCustomerEntered: () => {
+        this.cafeRoom.pulseDoorOpenForNpc();
+        this.audio.playDoorBell(this.cafeRoom.positions.door);
+      },
+      onOrderReadyToTake: () => {},
+      onCustomerWalkout: (order) => {
+        this.economy.recordMissedOrder();
+        this.rating = Math.max(1.0, Math.round((this.rating - CUSTOMER_CONFIG.ratingLossWalkout) * 10) / 10);
+        this.hud.setRating(this.rating);
+        this.audio.playError();
+        this.hud.showToast(`${order.customerName} pergi karena menunggu terlalu lama! Rating turun.`);
+      },
+      onCustomerFinishedDineIn: (tableId, order) => {
+        this.tableCupState.set(tableId, 'dirty');
+        this.cafeRoom.setTableVisualCup(tableId, 'dirty');
+        this.completePayment(order.price, order.tip, order.drink, order.customerName);
+      },
+      onShowToast: (msg) => this.hud.showToast(msg),
+    });
+    this.engine.scene.add(this.customers.group);
+
+    this.particles = new ParticleSystem(110);
     this.engine.scene.add(this.particles.mesh);
 
-    // Tangan first-person terpasang ke kamera
     this.hands = new FirstPersonHands();
     this.engine.camera.add(this.hands.group);
     this.engine.scene.add(this.engine.camera);
 
-    // Sistem interaksi raycast tengah layar
     this.interactions = new InteractionSystem();
     for (const item of this.cafeRoom.interactables) {
       this.interactions.register(item);
     }
 
-    // Kontrol pemain & manajer input terpadu
     this.player = new PlayerController(this.engine.camera);
     this.input = new InputManager({
       onMouseLook: (dx, dy) => this.player.applyMouseLook(dx, dy),
@@ -84,7 +160,6 @@ class MyCafeApp {
       onPause: () => this.pauseToMenu(),
     });
 
-    // HUD & Menu
     this.hud = new HudUI(
       {
         onPlay: () => this.startOrResume(),
@@ -92,20 +167,30 @@ class MyCafeApp {
         onCycleQuality: () => this.cycleQuality(),
         onSelectQuality: (preset) => this.setQuality(preset),
         onToggleHeadBob: () => this.toggleHeadBob(),
+        onToggleShake: () => this.toggleShake(),
+        onToggleAudio: () => this.toggleAudio(),
         onInteractClick: () => this.performInteract(),
+        onOpenPos: () => this.openPosModal(),
+        onClosePos: () => this.closePosModal(),
+        onBuyStock: (key) => this.buyStock(key),
+        onTakeLoan: () => this.takeLoan(),
+        onDayAction: () => this.handleDayAction(),
+        onNextDay: () => this.startNextDay(),
       },
       this.isMobile
     );
     this.hud.setQuality(initialQuality);
     this.hud.setHeadBob(this.player.headBobEnabled);
-    this.hud.setMoney(this.money);
+    this.hud.setShakeEnabled(this.player.microShakeEnabled);
+    this.hud.setAudioEnabled(!this.audio.isMuted());
+    this.hud.setMoney(this.economy.money, true);
+    this.hud.setDayPhase(this.economy.day, this.economy.phase);
     this.hud.setLevel(this.level, this.xp / xpForNextLevel(this.level));
     this.hud.setClock(this.gameHour);
     this.hud.setRating(this.rating);
     this.hud.setHolding(this.holding);
     this.hud.setMenuVisible(true, false);
 
-    // Kontrol sentuh HP
     this.mobileControls = new MobileControls({
       onMove: (x, z) => this.input.setTouchMove(x, z),
       onLook: (x, y) => this.input.setTouchLook(x, y),
@@ -113,10 +198,6 @@ class MyCafeApp {
       onInteract: () => this.performInteract(),
     });
     this.mobileControls.setVisible(false);
-
-    this.events.on('app:toast', ({ message }) => {
-      this.hud.showToast(message);
-    });
 
     this.bindGlobalEvents();
     this.startLoop();
@@ -130,7 +211,7 @@ class MyCafeApp {
       if (this.isTabHidden && this.isPlaying) {
         this.player.setActive(false);
         this.input.setActive(false);
-      } else if (!this.isTabHidden && this.isPlaying) {
+      } else if (!this.isTabHidden && this.isPlaying && !this.isModalOpen) {
         this.lastTimestamp = performance.now();
         this.player.setActive(true);
         this.input.setActive(true);
@@ -140,13 +221,13 @@ class MyCafeApp {
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
       this.input.setPointerLocked(locked);
-      if (!this.isMobile && !locked && this.isPlaying) {
+      if (!this.isMobile && !locked && this.isPlaying && !this.isModalOpen) {
         this.pauseToMenu();
       }
     });
 
     this.canvas.addEventListener('click', () => {
-      if (this.isPlaying && !this.isMobile && document.pointerLockElement !== this.canvas) {
+      if (this.isPlaying && !this.isModalOpen && !this.isMobile && document.pointerLockElement !== this.canvas) {
         this.requestDesktopPointerLock();
       }
     });
@@ -164,24 +245,30 @@ class MyCafeApp {
   }
 
   private startOrResume(): void {
+    this.audio.unlock();
     this.isPlaying = true;
+    this.isModalOpen = false;
     this.hasStartedOnce = true;
     this.lastTimestamp = performance.now();
     this.hud.setMenuVisible(false, true);
+    this.hud.setPosModalVisible(false);
     this.player.setActive(true);
     this.input.setActive(true);
     this.mobileControls.setVisible(this.isMobile);
 
     if (!this.isMobile) {
       this.requestDesktopPointerLock();
-    } else {
-      this.events.emit('app:toast', {
-        message: 'Stick kiri untuk jalan, stick kanan untuk melihat.',
-      });
+    }
+    if (this.economy.phase === 'prep') {
+      this.hud.showToast('Klik Kasir atau tekan tombol Kasir di atas untuk restock & Buka Cafe.');
     }
   }
 
   private pauseToMenu(): void {
+    if (this.isModalOpen) {
+      this.closePosModal();
+      return;
+    }
     this.isPlaying = false;
     this.player.setActive(false);
     this.input.setActive(false);
@@ -196,43 +283,435 @@ class MyCafeApp {
     }
   }
 
+  private openPosModal(): void {
+    this.audio.unlock();
+    this.isModalOpen = true;
+    this.player.setActive(false);
+    this.input.setActive(false);
+    this.mobileControls.setVisible(false);
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.refreshPosModal();
+    this.hud.setPosModalVisible(true);
+  }
+
+  private closePosModal(): void {
+    this.isModalOpen = false;
+    this.hud.setPosModalVisible(false);
+    if (this.isPlaying) {
+      this.player.setActive(true);
+      this.input.setActive(true);
+      this.mobileControls.setVisible(this.isMobile);
+      if (!this.isMobile) this.requestDesktopPointerLock();
+    }
+  }
+
+  private refreshPosModal(): void {
+    this.hud.updatePosModal(
+      this.economy.day,
+      this.economy.phase,
+      this.economy.stock,
+      this.economy.loanDebt,
+      this.economy.canTakeEmergencyLoan()
+    );
+  }
+
+  private buyStock(key: StockKey): void {
+    const res = this.economy.buyStockPack(key);
+    this.hud.showToast(res.message);
+    if (res.ok) {
+      this.audio.playCashRegister(this.cafeRoom.positions.register);
+      this.hud.setMoney(this.economy.money);
+    } else {
+      this.audio.playError();
+    }
+    this.refreshPosModal();
+  }
+
+  private takeLoan(): void {
+    const res = this.economy.takeEmergencyLoan();
+    this.hud.showToast(res.message);
+    if (res.ok) {
+      this.audio.playCashRegister();
+      this.hud.setMoney(this.economy.money);
+    }
+    this.refreshPosModal();
+  }
+
+  private handleDayAction(): void {
+    if (this.economy.phase === 'prep') {
+      this.economy.startDay();
+      this.hud.setDayPhase(this.economy.day, this.economy.phase);
+      this.hud.showToast(`Hari ${this.economy.day} dimulai! Pelanggan akan segera datang.`);
+      this.closePosModal();
+    } else if (this.economy.phase === 'open') {
+      this.closeCurrentDay();
+    }
+  }
+
+  private closeCurrentDay(): void {
+    this.isModalOpen = true;
+    this.isBrewing = false;
+    this.hud.setBrewProgress(false, 0);
+    this.player.setActive(false);
+    this.input.setActive(false);
+    this.mobileControls.setVisible(false);
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.hud.setPosModalVisible(false);
+    const report = this.economy.closeDay(this.rating);
+    this.hud.setMoney(this.economy.money);
+    this.hud.setDayPhase(this.economy.day, this.economy.phase);
+    this.hud.showDailyReport(report);
+  }
+
+  private startNextDay(): void {
+    this.hud.hideDailyReport();
+    this.economy.advanceNextDay();
+    this.orders.clearAll();
+    this.customers.clearAll();
+    this.tableCupState.set('table-1', 'none');
+    this.tableCupState.set('table-2', 'none');
+    this.cafeRoom.setTableVisualCup('table-1', 'none');
+    this.cafeRoom.setTableVisualCup('table-2', 'none');
+    this.gameHour = TIME_CONFIG.startHour;
+    this.setHeldItem('none', null);
+    this.hud.setDayPhase(this.economy.day, this.economy.phase);
+    this.hud.setClock(this.gameHour);
+    this.hud.updateOrders([]);
+    this.isModalOpen = false;
+    if (this.isPlaying) {
+      this.player.setActive(true);
+      this.input.setActive(true);
+      this.mobileControls.setVisible(this.isMobile);
+      if (!this.isMobile) this.requestDesktopPointerLock();
+    }
+    this.hud.showToast(`Selamat pagi! Hari ${this.economy.day} siap disiapkan.`);
+  }
+
+  // ==================== HANDLERS INTERAKSI ====================
+  private setHeldItem(item: HeldItemType, quality: BrewQuality | null = null): void {
+    this.holding = item;
+    this.holdingQuality = quality;
+    this.hands.setHolding(item);
+    this.hud.setHolding(item);
+    this.events.emit('player:holdingChanged', { item });
+  }
+
+  private handleTakeTakeawayCup(ctx: InteractContext): void {
+    ctx.playHandAction();
+    ctx.triggerHaptic(14);
+    this.audio.playCupClink();
+    if (ctx.holding === 'none') {
+      if (this.economy.stock.cupTakeaway <= 0) {
+        this.audio.playError();
+        ctx.showToast('Stok gelas takeaway habis! Restock di Kasir.');
+        return;
+      }
+      this.economy.stock.cupTakeaway -= 1;
+      this.setHeldItem('cup_takeaway_empty', null);
+      ctx.showToast('Gelas takeaway diambil.');
+    } else if (isEmptyCup(ctx.holding) && isTakeawayCup(ctx.holding)) {
+      this.economy.stock.cupTakeaway += 1;
+      this.setHeldItem('none', null);
+      ctx.showToast('Gelas dikembalikan ke tumpukan.');
+    }
+  }
+
+  private handleTakeCeramicCup(ctx: InteractContext): void {
+    ctx.playHandAction();
+    ctx.triggerHaptic(14);
+    this.audio.playCupClink();
+    if (ctx.holding === 'none') {
+      if (this.economy.stock.cupCeramic <= 0) {
+        this.audio.playError();
+        ctx.showToast('Stok gelas keramik habis! Cuci gelas kotor atau restock di Kasir.');
+        return;
+      }
+      this.economy.stock.cupCeramic -= 1;
+      this.setHeldItem('cup_ceramic_empty', null);
+      ctx.showToast('Gelas keramik diambil.');
+    } else if (isEmptyCup(ctx.holding) && isCeramicCup(ctx.holding)) {
+      this.economy.stock.cupCeramic += 1;
+      this.setHeldItem('none', null);
+      ctx.showToast('Gelas keramik dikembalikan.');
+    }
+  }
+
+  private handleGrind(ctx: InteractContext, pos: THREE.Vector3): void {
+    if (!isEmptyCup(ctx.holding)) {
+      ctx.showToast('Ambil gelas kosong dulu (Takeaway / Keramik).');
+      return;
+    }
+    if (this.economy.stock.beans <= 0) {
+      this.audio.playError();
+      ctx.showToast('Stok biji kopi habis! Restock di Kasir.');
+      return;
+    }
+    this.economy.stock.beans -= 1;
+    const next: HeldItemType = isTakeawayCup(ctx.holding)
+      ? 'cup_takeaway_ground'
+      : 'cup_ceramic_ground';
+    this.setHeldItem(next, null);
+    ctx.playHandAction();
+    ctx.triggerHaptic(22);
+    ctx.triggerMicroShake(0.014, 0.35);
+    this.audio.playGrinder(pos);
+    ctx.emitSteam(pos, 8, 0.65);
+    ctx.showToast('Kopi digiling! Lanjut seduh di Mesin Espresso.');
+  }
+
+  private handleEspresso(ctx: InteractContext, pos: THREE.Vector3): void {
+    if (this.isBrewing) {
+      // Stop & evaluate timing window!
+      const p = this.brewProgress;
+      this.isBrewing = false;
+      this.hud.setBrewProgress(false, 0);
+      const quality: BrewQuality =
+        p < BREW_TIMING.perfectStart
+          ? 'under'
+          : p <= BREW_TIMING.perfectEnd
+          ? 'perfect'
+          : 'over';
+
+      const next: HeldItemType = this.brewTargetTakeaway
+        ? 'cup_takeaway_espresso'
+        : 'cup_ceramic_espresso';
+      this.setHeldItem(next, quality);
+      ctx.playHandAction();
+      ctx.triggerHaptic(quality === 'perfect' ? 30 : 18);
+      ctx.emitSteam(pos, 12, 1.0);
+      if (quality === 'perfect') {
+        ctx.showToast('Ekstraksi PAS! Crema sempurna (bonus tip).');
+      } else if (quality === 'under') {
+        ctx.showToast('Seduhan kurang lama (agak asam).');
+      } else {
+        ctx.showToast('Seduhan berlebih (agak pahit).');
+      }
+      return;
+    }
+
+    if (!isGroundCup(ctx.holding)) {
+      ctx.showToast('Giling biji kopi dulu di Grinder.');
+      return;
+    }
+    this.brewTargetTakeaway = isTakeawayCup(ctx.holding);
+    this.setHeldItem('none', null);
+    this.isBrewing = true;
+    this.brewProgress = 0;
+    this.brewSteamTimer = 0;
+    this.audio.playEspressoSteam(pos, 1.3);
+    this.orders.markBrewing('espresso');
+    ctx.playHandAction();
+    ctx.showToast('Menyeduh... tekan E / Tap saat indikator di zona hijau!');
+  }
+
+  private handleHotWater(ctx: InteractContext, pos: THREE.Vector3): void {
+    if (!isEspressoCup(ctx.holding)) {
+      ctx.showToast('Bawa Espresso untuk ditambah air panas menjadi Americano.');
+      return;
+    }
+    if (this.economy.stock.water <= 0) {
+      this.audio.playError();
+      ctx.showToast('Stok air panas habis! Restock di Kasir.');
+      return;
+    }
+    this.economy.stock.water -= 1;
+    const next: HeldItemType = isTakeawayCup(ctx.holding)
+      ? 'cup_takeaway_americano'
+      : 'cup_ceramic_americano';
+    this.setHeldItem(next, ctx.holdingQuality);
+    ctx.playHandAction();
+    ctx.triggerHaptic(18);
+    this.audio.playEspressoSteam(pos, 0.7);
+    ctx.emitSteam(pos, 10, 0.85);
+    ctx.showToast('Air panas ditambahkan! Americano siap disajikan.');
+  }
+
+  private handleRegister(ctx: InteractContext, pos: THREE.Vector3): void {
+    const waiting = this.customers.getWaitingOrderCustomer();
+    if (waiting) {
+      this.customers.confirmOrderTaken(waiting.customerId);
+      ctx.playHandAction();
+      ctx.triggerHaptic(18);
+      this.audio.playCashRegister(pos);
+      const drinkLabel = RECIPES[waiting.order.drink].name;
+      const where = waiting.order.type === 'takeaway' ? 'Takeaway' : waiting.order.tableId === 'table-1' ? 'Meja 1' : 'Meja 2';
+      ctx.showToast(`Pesanan diterima: ${waiting.order.customerName} — ${drinkLabel} (${where}).`);
+      return;
+    }
+    this.openPosModal();
+  }
+
+  private getDrinkFromHeld(item: HeldItemType): DrinkId | null {
+    if (isEspressoCup(item)) return 'espresso';
+    if (isAmericanoCup(item)) return 'americano';
+    return null;
+  }
+
+  private canServePickup(holding: HeldItemType): boolean {
+    const drink = this.getDrinkFromHeld(holding);
+    if (!drink || !isTakeawayCup(holding)) return false;
+    return this.customers.getPickupReadyCustomer(drink) !== null;
+  }
+
+  private handlePickupServe(ctx: InteractContext, pos: THREE.Vector3): void {
+    const drink = this.getDrinkFromHeld(ctx.holding);
+    if (!drink || !isTakeawayCup(ctx.holding)) {
+      ctx.showToast('Siapkan kopi dalam Gelas Takeaway untuk pickup.');
+      return;
+    }
+    const target = this.customers.getPickupReadyCustomer(drink);
+    if (!target) {
+      ctx.showToast('Belum ada pelanggan takeaway yang memesan minuman ini.');
+      return;
+    }
+
+    const q = ctx.holdingQuality ?? 'under';
+    const base = RECIPES[drink].price;
+    const tip = Math.round((BREW_TIMING.tipBonus[q] + (target.order.patienceLeft / target.order.patienceMax) * 1.5) * 10) / 10;
+    this.setHeldItem('none', null);
+    this.customers.serveTakeaway(target.customerId);
+    this.completePayment(base, tip, drink, target.order.customerName, pos);
+    ctx.playHandAction();
+    ctx.triggerHaptic(24);
+  }
+
+  private canServeTable(tableId: string, holding: HeldItemType): boolean {
+    const drink = this.getDrinkFromHeld(holding);
+    if (!drink || !isCeramicCup(holding)) return false;
+    return this.orders.findMatchingForDelivery('dine_in', drink, tableId) !== undefined;
+  }
+
+  private handleTable(tableId: string, ctx: InteractContext, pos: THREE.Vector3): void {
+    const st = this.tableCupState.get(tableId) ?? 'none';
+    if (st === 'dirty' && ctx.holding === 'none') {
+      this.tableCupState.set(tableId, 'none');
+      this.cafeRoom.setTableVisualCup(tableId, 'none');
+      this.setHeldItem('cup_dirty', null);
+      ctx.playHandAction();
+      ctx.triggerHaptic(16);
+      this.audio.playCupClink(pos);
+      ctx.showToast('Gelas kotor diambil. Cuci di Wastafel.');
+      return;
+    }
+
+    const drink = this.getDrinkFromHeld(ctx.holding);
+    if (drink && isCeramicCup(ctx.holding)) {
+      const match = this.orders.findMatchingForDelivery('dine_in', drink, tableId);
+      if (match) {
+        const q = ctx.holdingQuality ?? 'under';
+        match.brewQuality = q;
+        match.tip = Math.round((BREW_TIMING.tipBonus[q] + (match.patienceLeft / match.patienceMax) * 1.5) * 10) / 10;
+        this.setHeldItem('none', null);
+        this.tableCupState.set(tableId, 'drinking');
+        this.cafeRoom.setTableVisualCup(tableId, 'coffee');
+        this.customers.serveDineIn(tableId, match.id);
+        ctx.playHandAction();
+        ctx.triggerHaptic(22);
+        return;
+      }
+    }
+
+    ctx.showToast(isFinishedDrink(ctx.holding) ? 'Pastikan memakai Gelas Keramik sesuai pesanan meja ini.' : 'Meja siap digunakan.');
+  }
+
+  private handleSink(ctx: InteractContext, pos: THREE.Vector3): void {
+    if (ctx.holding === 'cup_dirty') {
+      this.economy.stock.cupCeramic += 1;
+      this.setHeldItem('none', null);
+      ctx.playHandAction();
+      ctx.triggerHaptic(20);
+      this.audio.playEspressoSteam(pos, 0.55);
+      ctx.emitSteam(pos, 8, 0.65);
+      ctx.showToast('Gelas keramik dicuci bersih & kembali ke stok!');
+    } else {
+      ctx.showToast('Wastafel bersih. Bawa gelas kotor dari meja untuk dicuci.');
+    }
+  }
+
+  private handleTrash(ctx: InteractContext, pos: THREE.Vector3): void {
+    if (ctx.holding !== 'none' && ctx.holding !== 'cup_dirty') {
+      this.setHeldItem('none', null);
+      this.economy.recordWaste(2);
+      ctx.playHandAction();
+      ctx.triggerHaptic(20);
+      this.audio.playError();
+      ctx.emitSteam(pos, 5, 0.5);
+      ctx.showToast('Item salah dibuang (kerugian bahan $2).');
+    } else {
+      ctx.showToast('Tempat sampah untuk membuang minuman salah.');
+    }
+  }
+
+  private completePayment(
+    price: number,
+    tip: number,
+    drink: DrinkId,
+    customerName: string,
+    soundPos?: THREE.Vector3
+  ): void {
+    const { loanCut } = this.economy.recordSale(price, tip);
+    this.hud.setMoney(this.economy.money);
+    this.audio.playCashRegister(soundPos);
+    this.hud.spawnCoinFx(tip > 0.5 ? `+$${price} + $${tip.toFixed(1)} Tip!` : `+$${price}`);
+
+    // XP & level up
+    this.xp += RECIPES[drink].xp;
+    const req = xpForNextLevel(this.level);
+    if (this.xp >= req) {
+      this.xp -= req;
+      this.level += 1;
+      const bonus = this.level * ECONOMY_CONFIG.levelUpBonusPerLevel;
+      this.economy.money += bonus;
+      this.hud.setMoney(this.economy.money);
+      this.hud.showToast(`Naik ke Level ${this.level}! Bonus +$${bonus}`);
+    }
+    this.hud.setLevel(this.level, this.xp / xpForNextLevel(this.level));
+
+    this.rating = Math.min(5.0, Math.round((this.rating + (tip >= 2 ? CUSTOMER_CONFIG.ratingGainPerfect : CUSTOMER_CONFIG.ratingGainOk)) * 100) / 100);
+    this.hud.setRating(this.rating);
+
+    if (loanCut > 0) {
+      this.hud.showToast(`${customerName} membayar! Cicilan pinjaman -$${loanCut.toFixed(2)}`);
+    }
+  }
+
   private setQuality(preset: QualityPreset): void {
     this.engine.applyQuality(preset);
     this.hud.setQuality(preset);
-    this.events.emit('settings:changed', { key: 'quality', value: preset });
-    this.events.emit('app:toast', {
-      message: `Kualitas grafis: ${getQualityProfile(preset).label}`,
-    });
+    this.hud.showToast(`Kualitas grafis: ${getQualityProfile(preset).label}`);
   }
 
   private cycleQuality(): void {
     const idx = QUALITY_ORDER.indexOf(this.engine.quality);
-    const next = QUALITY_ORDER[(idx + 1) % QUALITY_ORDER.length];
-    this.setQuality(next);
+    this.setQuality(QUALITY_ORDER[(idx + 1) % QUALITY_ORDER.length]);
   }
 
   private toggleHeadBob(): void {
     this.player.headBobEnabled = !this.player.headBobEnabled;
     this.hud.setHeadBob(this.player.headBobEnabled);
-    this.events.emit('settings:changed', {
-      key: 'headBob',
-      value: this.player.headBobEnabled,
-    });
-    this.events.emit('app:toast', {
-      message: this.player.headBobEnabled ? 'Head bob diaktifkan.' : 'Head bob dimatikan.',
-    });
+  }
+
+  private toggleShake(): void {
+    this.player.microShakeEnabled = !this.player.microShakeEnabled;
+    this.hud.setShakeEnabled(this.player.microShakeEnabled);
+  }
+
+  private toggleAudio(): void {
+    const nextMuted = !this.audio.isMuted();
+    this.audio.setMuted(nextMuted);
+    this.hud.setAudioEnabled(!nextMuted);
   }
 
   private createInteractContext(): InteractContext {
     return {
       holding: this.holding,
-      setHolding: (item) => {
-        this.holding = item;
-        this.hands.setHolding(item);
-        this.hud.setHolding(item);
-        this.events.emit('player:holdingChanged', { item });
-      },
-      showToast: (msg) => this.events.emit('app:toast', { message: msg }),
+      holdingQuality: this.holdingQuality,
+      setHolding: (item, quality = null) => this.setHeldItem(item, quality),
+      showToast: (msg) => this.hud.showToast(msg),
       emitSteam: (pos, count = 12, scale = 1.0) => {
         const mult = getQualityProfile(this.engine.quality).particleMultiplier;
         const scaledCount = Math.max(2, Math.round(count * mult));
@@ -242,20 +721,17 @@ class MyCafeApp {
       triggerHaptic: (ms) => {
         if (this.isMobile) triggerHaptic(ms);
       },
+      triggerMicroShake: (intensity, duration) => this.player.triggerMicroShake(intensity, duration),
     };
   }
 
   private performInteract(): void {
-    if (!this.isPlaying) return;
-    const current = this.interactions.getCurrentTarget();
-    const ok = this.interactions.tryInteract(this.createInteractContext());
-    if (ok && current) {
-      this.events.emit('interaction:performed', {
-        id: current.interactable.id,
-        label: current.interactable.label,
-        verb: current.verb,
-      });
+    if (!this.isPlaying || this.isModalOpen) return;
+    if (this.isBrewing) {
+      this.handleEspresso(this.createInteractContext(), this.cafeRoom.positions.espresso);
+      return;
     }
+    this.interactions.tryInteract(this.createInteractContext());
   }
 
   private startLoop(): void {
@@ -269,28 +745,53 @@ class MyCafeApp {
       this.lastTimestamp = now;
       const dt = Math.min(rawDt, 0.05);
 
-      if (this.isPlaying) {
-        this.gameHour += (TIME_CONFIG.gameMinutesPerSecond * dt) / 60;
-        if (this.gameHour >= TIME_CONFIG.dayEndHour) {
-          this.gameHour = TIME_CONFIG.startHour;
+      if (this.isPlaying && !this.isModalOpen) {
+        if (this.economy.phase === 'open') {
+          this.gameHour += (TIME_CONFIG.gameMinutesPerSecond * dt) / 60;
+          if (this.gameHour >= TIME_CONFIG.dayEndHour) {
+            this.closeCurrentDay();
+          }
+          this.hud.setClock(this.gameHour);
         }
-        this.hud.setClock(this.gameHour);
+
+        // Progress brewing timing window
+        if (this.isBrewing) {
+          this.brewProgress += dt / BREW_TIMING.durationSec;
+          this.brewSteamTimer -= dt;
+          if (this.brewSteamTimer <= 0) {
+            this.particles.emitBurst(this.cafeRoom.positions.espresso, 2, { scale: 0.7 });
+            this.brewSteamTimer = 0.22;
+          }
+          this.hud.setBrewProgress(true, this.brewProgress);
+          if (this.brewProgress >= 1.0) {
+            this.handleEspresso(this.createInteractContext(), this.cafeRoom.positions.espresso);
+          }
+        }
 
         const moveInput = this.input.sampleMovement();
         const moveState = this.player.update(dt, moveInput, this.cafeRoom.colliders);
         this.hands.update(dt, moveState.speedRatio, moveState.sprinting);
+        this.audio.updateListener(this.engine.camera);
+
+        this.customers.update(dt, this.economy.phase === 'open', this.gameHour);
 
         const target = this.interactions.update(this.engine.camera, this.holding, dt);
         this.hud.setInteractionTarget(target);
         this.mobileControls.setInteractionTarget(target);
-      } else {
+
+        this.ticketUiTimer -= dt;
+        if (this.ticketUiTimer <= 0) {
+          this.hud.updateOrders(this.orders.getActiveOrders());
+          this.ticketUiTimer = 0.25;
+        }
+      } else if (!this.isPlaying) {
         const t = now * 0.00035;
         this.engine.camera.position.set(Math.sin(t) * 0.9, 1.82, 2.75 + Math.cos(t * 0.7) * 0.25);
         this.engine.camera.lookAt(0, 1.32, -1.6);
         this.hands.update(dt, 0, false);
       }
 
-      this.cafeRoom.update(dt, this.gameHour);
+      this.cafeRoom.update(dt, this.gameHour, this.engine.quality === 'low');
       this.particles.update(dt);
       this.hud.update(dt);
       this.engine.render();
@@ -302,6 +803,7 @@ class MyCafeApp {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.input.dispose();
+    this.audio.dispose();
     this.events.clear();
     this.engine.dispose();
   }

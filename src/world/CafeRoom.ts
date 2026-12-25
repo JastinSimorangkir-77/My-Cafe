@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { PALETTE, ROOM_CONFIG } from '../config/balance';
-import type { HeldItemType, Interactable } from '../interaction/Interactable';
+import type { HeldItemType, Interactable, InteractContext } from '../interaction/Interactable';
+import {
+  isCeramicCup,
+  isEmptyCup,
+  isEspressoCup,
+  isFinishedDrink,
+  isGroundCup,
+  isTakeawayCup,
+} from '../interaction/Interactable';
 import {
   createCafeSignTexture,
   createContactShadowTexture,
@@ -15,16 +23,43 @@ export interface Collider2D {
   maxX: number;
   minZ: number;
   maxZ: number;
-  /** Opsional: bila true, collider bisa diabaikan saat pintu terbuka */
   isDoor?: boolean;
+}
+
+export interface RoomStationHooks {
+  onDoorToggle: (open: boolean, pos: THREE.Vector3) => void;
+  onTakeTakeawayCup: (ctx: InteractContext) => void;
+  onTakeCeramicCup: (ctx: InteractContext) => void;
+  onGrindCoffee: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onEspressoInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onHotWaterInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onRegisterInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onPickupInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onTableInteract: (tableId: string, ctx: InteractContext, pos: THREE.Vector3) => void;
+  onSinkInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onTrashInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  getTableCupState: (tableId: string) => 'none' | 'drinking' | 'dirty';
+  canServeTable: (tableId: string, holding: HeldItemType) => boolean;
+  canServePickup: (holding: HeldItemType) => boolean;
+  hasWaitingOrder: () => boolean;
+  isBrewing: () => boolean;
+  getBrewProgress: () => number;
 }
 
 export interface CafeRoomBuildResult {
   group: THREE.Group;
   colliders: Collider2D[];
   interactables: Interactable[];
-  update: (dt: number, gameHour: number) => void;
+  positions: {
+    door: THREE.Vector3;
+    grinder: THREE.Vector3;
+    espresso: THREE.Vector3;
+    register: THREE.Vector3;
+  };
+  update: (dt: number, gameHour: number, isLowQuality: boolean) => void;
   setDoorColliderActive: (active: boolean) => void;
+  setTableVisualCup: (tableId: string, mode: 'none' | 'coffee' | 'dirty') => void;
+  pulseDoorOpenForNpc: () => void;
 }
 
 function easeOutBack(t: number): number {
@@ -33,12 +68,12 @@ function easeOutBack(t: number): number {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
-function createTableCupMesh(state: HeldItemType): THREE.Group {
+function createTableCupMesh(dirty: boolean): THREE.Group {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.CylinderGeometry(0.042, 0.032, 0.095, 10),
     new THREE.MeshStandardMaterial({
-      color: PALETTE.ceramic,
+      color: dirty ? '#9B8977' : PALETTE.ceramic,
       roughness: 0.45,
     })
   );
@@ -46,21 +81,15 @@ function createTableCupMesh(state: HeldItemType): THREE.Group {
   body.castShadow = true;
   g.add(body);
 
-  const sleeve = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.039, 0.035, 0.036, 10),
-    new THREE.MeshStandardMaterial({ color: PALETTE.terracotta, roughness: 0.78 })
+  const liquid = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.038, 0.038, 0.008, 10),
+    new THREE.MeshStandardMaterial({
+      color: dirty ? '#5C4332' : PALETTE.crema,
+      roughness: 0.25,
+    })
   );
-  sleeve.position.y = 0.045;
-  g.add(sleeve);
-
-  if (state === 'cup_coffee') {
-    const lid = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.039, 0.039, 0.008, 10),
-      new THREE.MeshStandardMaterial({ color: PALETTE.espresso, roughness: 0.2 })
-    );
-    lid.position.y = 0.092;
-    g.add(lid);
-  }
+  liquid.position.y = dirty ? 0.04 : 0.092;
+  g.add(liquid);
   return g;
 }
 
@@ -70,18 +99,17 @@ interface CupDropAnim {
   progress: number;
 }
 
-export function buildCafeRoom(): CafeRoomBuildResult {
+export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
   const group = new THREE.Group();
   const colliders: Collider2D[] = [];
   const interactables: Interactable[] = [];
 
-  const W = ROOM_CONFIG.width;   // 10
-  const D = ROOM_CONFIG.depth;   // 8.4
-  const H = ROOM_CONFIG.height;  // 3.6
+  const W = ROOM_CONFIG.width;
+  const D = ROOM_CONFIG.depth;
+  const H = ROOM_CONFIG.height;
   const halfW = W / 2;
   const halfD = D / 2;
 
-  // Textures & Shared Materials
   const woodFloorTex = createWoodFloorTexture();
   const plasterTex = createPlasterWallTexture();
   const terrazzoTex = createTerrazzoTexture();
@@ -89,50 +117,16 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   const signTex = createCafeSignTexture();
   const aoTex = createContactShadowTexture();
 
-  const matWall = new THREE.MeshStandardMaterial({
-    map: plasterTex,
-    roughness: 0.92,
-    metalness: 0.0,
-  });
-  const matWainscot = new THREE.MeshStandardMaterial({
-    color: PALETTE.sage,
-    roughness: 0.85,
-  });
-  const matWoodDark = new THREE.MeshStandardMaterial({
-    color: PALETTE.woodDark,
-    roughness: 0.72,
-  });
-  const matWoodWarm = new THREE.MeshStandardMaterial({
-    color: PALETTE.woodWarm,
-    roughness: 0.65,
-  });
-  const matWoodLight = new THREE.MeshStandardMaterial({
-    color: PALETTE.woodLight,
-    roughness: 0.62,
-  });
-  const matTerracotta = new THREE.MeshStandardMaterial({
-    color: PALETTE.terracotta,
-    roughness: 0.72,
-  });
-  const matTerrazzo = new THREE.MeshStandardMaterial({
-    map: terrazzoTex,
-    roughness: 0.42,
-    metalness: 0.05,
-  });
-  const matCoffeeDark = new THREE.MeshStandardMaterial({
-    color: PALETTE.coffeeDark,
-    roughness: 0.6,
-  });
-  const matBrass = new THREE.MeshStandardMaterial({
-    color: PALETTE.brass,
-    roughness: 0.28,
-    metalness: 0.78,
-  });
-  const matSteel = new THREE.MeshStandardMaterial({
-    color: '#CFCAC3',
-    roughness: 0.25,
-    metalness: 0.82,
-  });
+  const matWall = new THREE.MeshStandardMaterial({ map: plasterTex, roughness: 0.92 });
+  const matWainscot = new THREE.MeshStandardMaterial({ color: PALETTE.sage, roughness: 0.85 });
+  const matWoodDark = new THREE.MeshStandardMaterial({ color: PALETTE.woodDark, roughness: 0.72 });
+  const matWoodWarm = new THREE.MeshStandardMaterial({ color: PALETTE.woodWarm, roughness: 0.65 });
+  const matWoodLight = new THREE.MeshStandardMaterial({ color: PALETTE.woodLight, roughness: 0.62 });
+  const matTerracotta = new THREE.MeshStandardMaterial({ color: PALETTE.terracotta, roughness: 0.72 });
+  const matTerrazzo = new THREE.MeshStandardMaterial({ map: terrazzoTex, roughness: 0.42, metalness: 0.05 });
+  const matCoffeeDark = new THREE.MeshStandardMaterial({ color: PALETTE.coffeeDark, roughness: 0.6 });
+  const matBrass = new THREE.MeshStandardMaterial({ color: PALETTE.brass, roughness: 0.28, metalness: 0.78 });
+  const matSteel = new THREE.MeshStandardMaterial({ color: '#CFCAC3', roughness: 0.25, metalness: 0.82 });
   const matGlass = new THREE.MeshStandardMaterial({
     color: PALETTE.glassTint,
     transparent: true,
@@ -149,73 +143,10 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   });
 
   const cupDropAnims: CupDropAnim[] = [];
-
   const registerDropAnim = (mesh: THREE.Group, targetY: number) => {
-    mesh.position.y = targetY + 0.14;
+    mesh.position.y = targetY + 0.12;
     mesh.scale.set(0.88, 1.12, 0.88);
     cupDropAnims.push({ mesh, targetY, progress: 0 });
-  };
-
-  /** Membuat tatakan gelas (coaster) sebagai permukaan taruh yang jelas dan valid */
-  const createPlacementPad = (id: string, label: string, x: number, y: number, z: number) => {
-    const padGroup = new THREE.Group();
-    padGroup.position.set(x, y, z);
-    group.add(padGroup);
-
-    const coaster = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.115, 0.012, 12),
-      new THREE.MeshStandardMaterial({ color: PALETTE.sage, roughness: 0.85 })
-    );
-    coaster.position.y = 0.006;
-    coaster.receiveShadow = true;
-    padGroup.add(coaster);
-
-    let cupState: HeldItemType = 'none';
-    let cupMesh: THREE.Group | null = null;
-
-    const refresh = (animate = false) => {
-      if (cupMesh) {
-        padGroup.remove(cupMesh);
-        cupMesh = null;
-      }
-      if (cupState !== 'none') {
-        cupMesh = createTableCupMesh(cupState);
-        cupMesh.position.set(0, 0.012, 0);
-        padGroup.add(cupMesh);
-        if (animate) registerDropAnim(cupMesh, 0.012);
-      }
-    };
-
-    interactables.push({
-      id,
-      label,
-      object: padGroup,
-      getVerb: (holding) => {
-        if (cupState === 'none' && holding !== 'none') return 'Taruh';
-        if (cupState !== 'none' && holding === 'none') return 'Ambil';
-        return null;
-      },
-      interact: (ctx) => {
-        ctx.playHandAction();
-        ctx.triggerHaptic(16);
-        if (cupState === 'none' && ctx.holding !== 'none') {
-          cupState = ctx.holding;
-          ctx.setHolding('none');
-          refresh(true);
-          ctx.showToast(
-            cupState === 'cup_coffee'
-              ? `Kopi ditaruh di ${label}.`
-              : `Gelas kosong ditaruh di ${label}.`
-          );
-        } else if (cupState !== 'none' && ctx.holding === 'none') {
-          const picked = cupState;
-          cupState = 'none';
-          refresh(false);
-          ctx.setHolding(picked);
-          ctx.showToast(`Gelas diambil dari ${label}.`);
-        }
-      },
-    });
   };
 
   const addContactShadow = (x: number, z: number, sx: number, sz: number) => {
@@ -225,7 +156,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     group.add(plane);
   };
 
-  // ==================== LIGHTING (DINAMIS SESUAI JAM) ====================
+  // ==================== LIGHTING (PAGI / SIANG / SORE) ====================
   const hemiLight = new THREE.HemisphereLight('#FFF3E0', '#6E503C', 0.85);
   group.add(hemiLight);
 
@@ -243,21 +174,19 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   sunLight.shadow.normalBias = 0.025;
   group.add(sunLight);
 
-  // Subtle warm rim light from back-left to separate silhouettes
-  const rimLight = new THREE.DirectionalLight('#E8B98D', 0.42);
+  const rimLight = new THREE.DirectionalLight('#E8B98D', 0.45);
   rimLight.position.set(-5.5, 3.2, -5.0);
   group.add(rimLight);
 
-  // Hanging warm interior point lights (2 key bulbs for mobile perf)
-  const warmBarLight = new THREE.PointLight('#FFCF91', 4.6, 8.5, 1.8);
+  const warmBarLight = new THREE.PointLight('#FFCF91', 4.6, 8.8, 1.8);
   warmBarLight.position.set(0, 2.35, -1.6);
   group.add(warmBarLight);
 
-  const warmSeatingLight = new THREE.PointLight('#FFD59E', 3.4, 8.0, 1.8);
+  const warmSeatingLight = new THREE.PointLight('#FFD59E', 3.4, 8.4, 1.8);
   warmSeatingLight.position.set(0.2, 2.35, 1.6);
   group.add(warmSeatingLight);
 
-  // ==================== FLOOR & CEILING ====================
+  // ==================== FLOOR, CEILING & WALLS ====================
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
     new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.78, metalness: 0.04 })
@@ -274,7 +203,6 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   ceiling.position.y = H;
   group.add(ceiling);
 
-  // Ceiling wooden beams
   for (let i = -1; i <= 1; i++) {
     const beam = new THREE.Mesh(new THREE.BoxGeometry(W, 0.16, 0.22), matWoodDark);
     beam.position.set(0, H - 0.08, i * 2.4);
@@ -282,71 +210,46 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     group.add(beam);
   }
 
-  // ==================== WALLS ====================
   const t = ROOM_CONFIG.wallThickness;
-
-  // Back wall (-Z)
   const backWall = new THREE.Mesh(new THREE.BoxGeometry(W + t * 2, H, t), matWall);
   backWall.position.set(0, H / 2, -halfD - t / 2);
   backWall.receiveShadow = true;
   group.add(backWall);
 
-  // Left wall (-X)
   const leftWall = new THREE.Mesh(new THREE.BoxGeometry(t, H, D + t), matWall);
   leftWall.position.set(-halfW - t / 2, H / 2, 0);
   leftWall.receiveShadow = true;
   group.add(leftWall);
 
-  // Right wall (+X)
   const rightWall = new THREE.Mesh(new THREE.BoxGeometry(t, H, D + t), matWall);
   rightWall.position.set(halfW + t / 2, H / 2, 0);
   rightWall.receiveShadow = true;
   group.add(rightWall);
 
-  // Wainscot sage trim on back, left, right walls
   const backTrim = new THREE.Mesh(new THREE.BoxGeometry(W, 1.05, 0.05), matWainscot);
   backTrim.position.set(0, 0.525, -halfD + 0.025);
   group.add(backTrim);
-
   const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, D), matWainscot);
   leftTrim.position.set(-halfW + 0.025, 0.525, 0);
   group.add(leftTrim);
-
   const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, D), matWainscot);
   rightTrim.position.set(halfW - 0.025, 0.525, 0);
   group.add(rightTrim);
 
-  // Baseboards
-  const baseBack = new THREE.Mesh(new THREE.BoxGeometry(W, 0.12, 0.07), matWoodDark);
-  baseBack.position.set(0, 0.06, -halfD + 0.035);
-  group.add(baseBack);
-
-  const baseLeft = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, D), matWoodDark);
-  baseLeft.position.set(-halfW + 0.035, 0.06, 0);
-  group.add(baseLeft);
-
-  const baseRight = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, D), matWoodDark);
-  baseRight.position.set(halfW - 0.035, 0.06, 0);
-  group.add(baseRight);
-
-  // Front glass facade (+Z) with centered doorway (x in [-0.62, +0.62])
+  // Front glass facade + entrance door
   const doorHalfW = 0.62;
   const sideWinW = halfW - doorHalfW;
 
   const frontLeftLower = new THREE.Mesh(new THREE.BoxGeometry(sideWinW, 0.85, t), matTerracotta);
   frontLeftLower.position.set(-doorHalfW - sideWinW / 2, 0.425, halfD + t / 2);
-  frontLeftLower.receiveShadow = true;
   group.add(frontLeftLower);
-
   const frontRightLower = new THREE.Mesh(new THREE.BoxGeometry(sideWinW, 0.85, t), matTerracotta);
   frontRightLower.position.set(doorHalfW + sideWinW / 2, 0.425, halfD + t / 2);
-  frontRightLower.receiveShadow = true;
   group.add(frontRightLower);
 
   const frontLeftGlass = new THREE.Mesh(new THREE.BoxGeometry(sideWinW - 0.16, 2.2, 0.04), matGlass);
   frontLeftGlass.position.set(-doorHalfW - sideWinW / 2, 1.95, halfD + t / 2);
   group.add(frontLeftGlass);
-
   const frontRightGlass = new THREE.Mesh(new THREE.BoxGeometry(sideWinW - 0.16, 2.2, 0.04), matGlass);
   frontRightGlass.position.set(doorHalfW + sideWinW / 2, 1.95, halfD + t / 2);
   group.add(frontRightGlass);
@@ -355,7 +258,6 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   frontHeader.position.set(0, H - 0.325, halfD + t / 2);
   group.add(frontHeader);
 
-  // Vertical mullions around doorway
   [-halfW, -doorHalfW, doorHalfW, halfW].forEach((x) => {
     const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.14, H, 0.24), matWoodDark);
     mullion.position.set(x, H / 2, halfD + t / 2);
@@ -363,7 +265,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     group.add(mullion);
   });
 
-  // Animated Entrance Door
+  // Spring-eased entrance door
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-doorHalfW + 0.07, 0, halfD + t / 2);
   group.add(doorPivot);
@@ -395,16 +297,16 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   const doorHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 8), matBrass);
   doorHandle.position.set(doorPanelW / 2 - 0.14, 1.08, -0.07);
   doorGroup.add(doorHandle);
-
   const doorHandleOut = doorHandle.clone();
   doorHandleOut.position.z = 0.07;
   doorGroup.add(doorHandleOut);
 
   let doorOpen = false;
-  let doorAnim = 0; // 0 closed, 1 open
-  let doorStart = 0;
-  let doorTarget = 0;
-  let doorProgress = 1;
+  let doorAngle = 0;
+  let doorVel = 0;
+  let npcDoorAutoCloseTimer = 0;
+
+  const doorWorldPos = new THREE.Vector3(0, 1.4, halfD);
 
   const doorCollider: Collider2D = {
     minX: -doorHalfW,
@@ -424,12 +326,10 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     getVerb: () => 'Sentuh',
     interact: (ctx) => {
       doorOpen = !doorOpen;
-      doorStart = doorAnim;
-      doorTarget = doorOpen ? 1 : 0;
-      doorProgress = 0;
       setDoorColliderActiveFn(!doorOpen);
       ctx.playHandAction();
       ctx.triggerHaptic(18);
+      hooks.onDoorToggle(doorOpen, doorWorldPos);
       ctx.showToast(doorOpen ? 'Pintu cafe dibuka.' : 'Pintu cafe ditutup.');
     },
   });
@@ -452,55 +352,46 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   street.position.set(0, -0.05, halfD + 13.5);
   group.add(street);
 
-  // Exterior "My Cafe" glowing sign
   const signFrame = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.88, 0.12), matCoffeeDark);
   signFrame.position.set(0, H + 0.36, halfD + t + 0.12);
   group.add(signFrame);
-
   const signFace = new THREE.Mesh(
     new THREE.PlaneGeometry(2.64, 0.78),
     new THREE.MeshStandardMaterial({
       map: signTex,
       emissive: new THREE.Color('#FFD7A3'),
       emissiveMap: signTex,
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 0.72,
       roughness: 0.4,
     })
   );
   signFace.position.set(0, H + 0.36, halfD + t + 0.19);
   group.add(signFace);
 
-  // ==================== SERVICE COUNTER (BAR) ====================
-  const counterW = 5.4;
+  // ==================== SERVICE COUNTER & BACK BAR ====================
+  const counterW = 5.6;
   const counterD = 0.86;
   const counterH = 0.96;
   const counterZ = -1.65;
 
   addContactShadow(0, counterZ, counterW + 0.5, counterD + 0.5);
 
-  const counterBody = new THREE.Mesh(
-    new THREE.BoxGeometry(counterW, counterH - 0.08, counterD),
-    matWoodWarm
-  );
+  const counterBody = new THREE.Mesh(new THREE.BoxGeometry(counterW, counterH - 0.08, counterD), matWoodWarm);
   counterBody.position.set(0, (counterH - 0.08) / 2, counterZ);
   counterBody.castShadow = true;
   counterBody.receiveShadow = true;
   group.add(counterBody);
 
-  // Terracotta vertical slats on customer side of counter
   for (let i = -9; i <= 9; i++) {
     const slat = new THREE.Mesh(
       new THREE.BoxGeometry(0.14, counterH - 0.2, 0.04),
       i % 2 === 0 ? matTerracotta : matWoodDark
     );
-    slat.position.set(i * 0.27, (counterH - 0.12) / 2, counterZ + counterD / 2 + 0.02);
+    slat.position.set(i * 0.28, (counterH - 0.12) / 2, counterZ + counterD / 2 + 0.02);
     group.add(slat);
   }
 
-  const counterTop = new THREE.Mesh(
-    new THREE.BoxGeometry(counterW + 0.12, 0.08, counterD + 0.16),
-    matTerrazzo
-  );
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(counterW + 0.12, 0.08, counterD + 0.16), matTerrazzo);
   counterTop.position.set(0, counterH - 0.04, counterZ);
   counterTop.castShadow = true;
   counterTop.receiveShadow = true;
@@ -513,7 +404,6 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     maxZ: counterZ + counterD / 2 + 0.05,
   });
 
-  // ==================== BACK BAR CABINET & SHELVES ====================
   const backBarZ = -halfD + 0.42;
   const backBarW = 6.6;
   const backBarH = 0.92;
@@ -536,13 +426,12 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     maxZ: backBarZ + 0.36,
   });
 
-  // Wall shelves & jars on back wall
+  // Back wall menu board & shelves
   [1.72, 2.38].forEach((sy, sIdx) => {
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.07, 0.28), matWoodWarm);
     shelf.position.set(-1.5, sy, -halfD + 0.16);
     shelf.castShadow = true;
     group.add(shelf);
-
     for (let j = 0; j < 5; j++) {
       const jar = new THREE.Mesh(
         new THREE.CylinderGeometry(0.065, 0.07, 0.18 + (j % 2) * 0.06, 8),
@@ -553,11 +442,9 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     }
   });
 
-  // Chalkboard Menu on Back Wall
   const menuFrame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 0.08), matWoodDark);
   menuFrame.position.set(1.9, 2.15, -halfD + 0.05);
   group.add(menuFrame);
-
   const menuBoard = new THREE.Mesh(
     new THREE.PlaneGeometry(2.04, 1.24),
     new THREE.MeshStandardMaterial({ map: menuTex, roughness: 0.85 })
@@ -565,10 +452,10 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   menuBoard.position.set(1.9, 2.15, -halfD + 0.095);
   group.add(menuBoard);
 
-  // ==================== INTERACTIVE COUNTER EQUIPMENT ====================
-  // 1) Espresso Machine
+  // ==================== INTERACTIVE STATIONS ====================
+  // 1) Espresso Machine (pressure gauge needle + stream + crema cup visual)
   const espressoGroup = new THREE.Group();
-  espressoGroup.position.set(-1.45, counterH, counterZ);
+  espressoGroup.position.set(-1.55, counterH, counterZ);
   group.add(espressoGroup);
 
   const emBody = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.44), matTerracotta);
@@ -584,52 +471,56 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   emHead.position.set(0, 0.28, 0.24);
   espressoGroup.add(emHead);
 
-  const emLed = new THREE.Mesh(
-    new THREE.SphereGeometry(0.024, 8, 8),
-    new THREE.MeshStandardMaterial({
-      color: '#FFD7A3',
-      emissive: '#FFAE52',
-      emissiveIntensity: 1.5,
-    })
-  );
-  emLed.position.set(0.22, 0.36, 0.22);
+  // Pressure gauge + needle
+  const gaugeDial = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 12), new THREE.MeshStandardMaterial({ color: PALETTE.cream }));
+  gaugeDial.rotation.x = Math.PI / 2;
+  gaugeDial.position.set(0.18, 0.34, 0.23);
+  espressoGroup.add(gaugeDial);
+
+  const gaugeNeedle = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.048, 0.008), matCoffeeDark);
+  gaugeNeedle.position.set(0.18, 0.34, 0.245);
+  espressoGroup.add(gaugeNeedle);
+
+  // Diegetic indicator LED
+  const emLedMat = new THREE.MeshStandardMaterial({
+    color: '#FFD7A3',
+    emissive: '#7A8B6F',
+    emissiveIntensity: 1.5,
+  });
+  const emLed = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), emLedMat);
+  emLed.position.set(-0.22, 0.36, 0.22);
   espressoGroup.add(emLed);
 
-  const portafilter = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.18, 6), matCoffeeDark);
-  portafilter.rotation.x = Math.PI / 2;
-  portafilter.position.set(-0.08, 0.2, 0.34);
-  espressoGroup.add(portafilter);
+  // Brewing stream & crema fill under portafilter
+  const brewStream = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.008, 0.006, 0.18, 6),
+    new THREE.MeshBasicMaterial({ color: PALETTE.espresso })
+  );
+  brewStream.position.set(-0.08, 0.15, 0.28);
+  brewStream.visible = false;
+  espressoGroup.add(brewStream);
 
-  let espressoBounce = 0;
+  const brewCremaCup = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.03, 0.08, 8),
+    new THREE.MeshStandardMaterial({ color: PALETTE.ceramic })
+  );
+  brewCremaCup.position.set(-0.08, 0.08, 0.28);
+  brewCremaCup.visible = false;
+  espressoGroup.add(brewCremaCup);
+
+  const espressoWorldPos = new THREE.Vector3(-1.55, counterH + 0.32, counterZ + 0.2);
 
   interactables.push({
     id: 'espresso-machine',
     label: 'Mesin Espresso',
     object: espressoGroup,
-    getVerb: () => 'Sentuh',
-    interact: (ctx) => {
-      const worldPos = new THREE.Vector3();
-      espressoGroup.getWorldPosition(worldPos);
-      worldPos.y += 0.36;
-      worldPos.z += 0.22;
-
-      espressoBounce = 1;
-      ctx.playHandAction();
-      ctx.triggerHaptic(28);
-      ctx.emitSteam(worldPos, 14, 1.1);
-
-      if (ctx.holding === 'cup_empty') {
-        ctx.setHolding('cup_coffee');
-        ctx.showToast('Kopi hangat siap! Taruh di meja atau counter.');
-      } else {
-        ctx.showToast('Ambil gelas kosong dulu di Rak Gelas.');
-      }
-    },
+    getVerb: (holding) => (hooks.isBrewing() ? 'Seduh' : isGroundCup(holding) ? 'Seduh' : 'Sentuh'),
+    interact: (ctx) => hooks.onEspressoInteract(ctx, espressoWorldPos),
   });
 
   // 2) Coffee Grinder
   const grinderGroup = new THREE.Group();
-  grinderGroup.position.set(-0.62, counterH, counterZ);
+  grinderGroup.position.set(-0.78, counterH, counterZ);
   group.add(grinderGroup);
 
   const grBase = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.28), matCoffeeDark);
@@ -645,61 +536,43 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   grHopper.rotation.x = Math.PI;
   grinderGroup.add(grHopper);
 
-  let grinderSpin = 0;
+  const grinderWorldPos = new THREE.Vector3(-0.78, counterH + 0.35, counterZ);
+  let grinderWobble = 0;
 
   interactables.push({
     id: 'coffee-grinder',
     label: 'Grinder Kopi',
     object: grinderGroup,
-    getVerb: () => 'Sentuh',
+    getVerb: (holding) => (isEmptyCup(holding) ? 'Giling' : 'Sentuh'),
     interact: (ctx) => {
-      grinderSpin = 1.6;
-      const wp = new THREE.Vector3();
-      grinderGroup.getWorldPosition(wp);
-      wp.y += 0.46;
-      ctx.emitSteam(wp, 8, 0.65);
-      ctx.playHandAction();
-      ctx.triggerHaptic(20);
-      ctx.showToast('Biji kopi segar sedang digiling.');
+      if (isEmptyCup(ctx.holding)) grinderWobble = 0.8;
+      hooks.onGrindCoffee(ctx, grinderWorldPos);
     },
   });
 
-  // 3) Cup Stack
-  const cupStackGroup = new THREE.Group();
-  cupStackGroup.position.set(0.15, counterH, counterZ + 0.08);
-  group.add(cupStackGroup);
+  // 3) Pickup Counter Pad (Takeaway Serve)
+  const pickupGroup = new THREE.Group();
+  pickupGroup.position.set(-0.08, counterH, counterZ + 0.14);
+  group.add(pickupGroup);
 
-  for (let i = 0; i < 4; i++) {
-    const cup = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.036, 0.09, 10),
-      new THREE.MeshStandardMaterial({ color: PALETTE.ceramic, roughness: 0.4 })
-    );
-    cup.position.y = 0.045 + i * 0.055;
-    cup.castShadow = true;
-    cupStackGroup.add(cup);
-  }
+  const pickupMat = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.018, 0.4),
+    new THREE.MeshStandardMaterial({ color: PALETTE.sage, roughness: 0.82 })
+  );
+  pickupMat.position.y = 0.009;
+  pickupGroup.add(pickupMat);
 
   interactables.push({
-    id: 'cup-stack',
-    label: 'Rak Gelas',
-    object: cupStackGroup,
-    getVerb: (holding) => (holding === 'none' ? 'Ambil' : 'Taruh'),
-    interact: (ctx) => {
-      ctx.playHandAction();
-      ctx.triggerHaptic(14);
-      if (ctx.holding === 'none') {
-        ctx.setHolding('cup_empty');
-        ctx.showToast('Mengambil gelas kosong dari rak.');
-      } else {
-        ctx.setHolding('none');
-        ctx.showToast('Gelas dikembalikan ke rak.');
-      }
-    },
+    id: 'pickup-counter',
+    label: 'Pickup Takeaway',
+    object: pickupGroup,
+    getVerb: (holding) => (hooks.canServePickup(holding) ? 'Sajikan' : isFinishedDrink(holding) ? 'Sajikan' : 'Sentuh'),
+    interact: (ctx) => hooks.onPickupInteract(ctx, new THREE.Vector3(-0.08, counterH + 0.15, counterZ + 0.14)),
   });
 
   // 4) Cash Register / POS
   const registerGroup = new THREE.Group();
-  registerGroup.position.set(1.05, counterH, counterZ + 0.06);
+  registerGroup.position.set(1.02, counterH, counterZ + 0.06);
   group.add(registerGroup);
 
   const regBase = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.34), matCoffeeDark);
@@ -709,70 +582,98 @@ export function buildCafeRoom(): CafeRoomBuildResult {
 
   const regScreen = new THREE.Mesh(
     new THREE.BoxGeometry(0.32, 0.22, 0.04),
-    new THREE.MeshStandardMaterial({ color: '#1F2B26', emissive: '#7A8B6F', emissiveIntensity: 0.35 })
+    new THREE.MeshStandardMaterial({ color: '#1F2B26', emissive: '#7A8B6F', emissiveIntensity: 0.45 })
   );
   regScreen.position.set(0, 0.24, -0.06);
   regScreen.rotation.x = -0.22;
   registerGroup.add(regScreen);
 
+  const registerWorldPos = new THREE.Vector3(1.02, counterH + 0.25, counterZ + 0.06);
+
   interactables.push({
     id: 'cash-register',
-    label: 'Kasir',
+    label: 'Kasir & Stok',
     object: registerGroup,
-    getVerb: () => 'Sentuh',
-    interact: (ctx) => {
-      ctx.playHandAction();
-      ctx.triggerHaptic(18);
-      if (ctx.holding === 'cup_coffee') {
-        ctx.showToast('Kopi di tangan. Taruh di tatakan counter atau meja pelanggan.');
-      } else {
-        ctx.showToast('Kasir aktif. Modal awal $500 siap digunakan.');
-      }
-    },
+    getVerb: () => (hooks.hasWaitingOrder() ? 'Pesan' : 'Sentuh'),
+    interact: (ctx) => hooks.onRegisterInteract(ctx, registerWorldPos),
   });
 
-  // Tatakan gelas valid di counter & meja belakang
-  createPlacementPad('counter-pad-1', 'Tatakan Counter', 0.62, counterH, counterZ + 0.14);
-  createPlacementPad('backbar-pad-1', 'Meja Belakang', 0.2, backBarH + 0.06, backBarZ + 0.1);
-
-  // 5) Pastry Display Case
-  const displayGroup = new THREE.Group();
-  displayGroup.position.set(2.02, counterH, counterZ);
-  group.add(displayGroup);
-
-  const displayBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 0.56), matWoodDark);
-  displayBase.position.y = 0.05;
-  displayGroup.add(displayBase);
-
-  const displayGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.44, 0.52), matGlass);
-  displayGlass.position.y = 0.32;
-  displayGroup.add(displayGlass);
-
-  // Cute low-poly croissants inside display
-  [-0.22, 0.02, 0.24].forEach((cx, i) => {
-    const pastry = new THREE.Mesh(
-      new THREE.TorusGeometry(0.06, 0.032, 6, 8, Math.PI * 1.25),
-      new THREE.MeshStandardMaterial({ color: i === 2 ? '#8B5636' : '#D99B52', roughness: 0.72 })
+  // 5) Takeaway & Ceramic Cup Stacks (on counter right & back bar)
+  const takeawayGroup = new THREE.Group();
+  takeawayGroup.position.set(1.68, counterH, counterZ + 0.08);
+  group.add(takeawayGroup);
+  for (let i = 0; i < 4; i++) {
+    const cup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.046, 0.035, 0.09, 10),
+      new THREE.MeshStandardMaterial({ color: '#EDE4D7', roughness: 0.42 })
     );
-    pastry.position.set(cx, 0.16, 0);
-    pastry.rotation.x = Math.PI / 2;
-    pastry.rotation.z = i * 0.4;
-    displayGroup.add(pastry);
+    cup.position.y = 0.045 + i * 0.052;
+    cup.castShadow = true;
+    takeawayGroup.add(cup);
+  }
+  interactables.push({
+    id: 'cup-takeaway-stack',
+    label: 'Gelas Takeaway',
+    object: takeawayGroup,
+    getVerb: (holding) => (holding === 'none' ? 'Ambil' : isTakeawayCup(holding) ? 'Taruh' : null),
+    interact: (ctx) => hooks.onTakeTakeawayCup(ctx),
   });
 
-  // 6) Sink on Back Bar
+  const ceramicGroup = new THREE.Group();
+  ceramicGroup.position.set(2.26, counterH, counterZ + 0.08);
+  group.add(ceramicGroup);
+  for (let i = 0; i < 3; i++) {
+    const cup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.038, 0.085, 10),
+      new THREE.MeshStandardMaterial({ color: PALETTE.ceramic, roughness: 0.32 })
+    );
+    cup.position.y = 0.042 + i * 0.055;
+    cup.castShadow = true;
+    ceramicGroup.add(cup);
+  }
+  interactables.push({
+    id: 'cup-ceramic-stack',
+    label: 'Gelas Keramik',
+    object: ceramicGroup,
+    getVerb: (holding) => (holding === 'none' ? 'Ambil' : isCeramicCup(holding) ? 'Taruh' : null),
+    interact: (ctx) => hooks.onTakeCeramicCup(ctx),
+  });
+
+  // 6) Hot Water Kettle on Back Bar (for Americano)
+  const kettleGroup = new THREE.Group();
+  kettleGroup.position.set(-0.6, backBarH + 0.06, backBarZ + 0.06);
+  group.add(kettleGroup);
+
+  const kBody = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.24, 10), matSteel);
+  kBody.position.y = 0.12;
+  kBody.castShadow = true;
+  kettleGroup.add(kBody);
+  const kLid = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.04, 10), matCoffeeDark);
+  kLid.position.y = 0.25;
+  kettleGroup.add(kLid);
+  const kSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.16, 6), matSteel);
+  kSpout.rotation.z = -0.7;
+  kSpout.position.set(0.14, 0.14, 0);
+  kettleGroup.add(kSpout);
+
+  interactables.push({
+    id: 'hot-water-kettle',
+    label: 'Air Panas (Americano)',
+    object: kettleGroup,
+    getVerb: (holding) => (isEspressoCup(holding) ? 'Seduh' : 'Sentuh'),
+    interact: (ctx) => hooks.onHotWaterInteract(ctx, new THREE.Vector3(-0.6, backBarH + 0.3, backBarZ + 0.06)),
+  });
+
+  // 7) Sink on Back Bar (wash dirty cups)
   const sinkGroup = new THREE.Group();
   sinkGroup.position.set(-2.15, backBarH + 0.06, backBarZ);
   group.add(sinkGroup);
-
   const sinkBasin = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.48), matSteel);
   sinkBasin.position.y = 0.02;
   sinkGroup.add(sinkBasin);
-
   const faucetPost = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.28, 8), matSteel);
   faucetPost.position.set(0, 0.18, -0.18);
   sinkGroup.add(faucetPost);
-
   const faucetSpout = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.18), matSteel);
   faucetSpout.position.set(0, 0.31, -0.1);
   sinkGroup.add(faucetSpout);
@@ -781,23 +682,41 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     id: 'sink',
     label: 'Wastafel',
     object: sinkGroup,
-    getVerb: () => 'Sentuh',
-    interact: (ctx) => {
-      const wp = new THREE.Vector3();
-      sinkGroup.getWorldPosition(wp);
-      wp.y += 0.25;
-      ctx.emitSteam(wp, 10, 0.7);
-      ctx.playHandAction();
-      ctx.triggerHaptic(22);
-      ctx.showToast('Keran wastafel dinyalakan sebentar.');
-    },
+    getVerb: (holding) => (holding === 'cup_dirty' ? 'Cuci' : 'Sentuh'),
+    interact: (ctx) => hooks.onSinkInteract(ctx, new THREE.Vector3(-2.15, backBarH + 0.25, backBarZ)),
   });
 
-  // ==================== DINE-IN TABLES (LV 1: 2 MEJA) ====================
-  const createDineTable = (id: string, x: number, z: number) => {
+  // 8) Trash Bin next to Back Bar (discard wrong item)
+  const trashGroup = new THREE.Group();
+  trashGroup.position.set(2.55, 0, backBarZ + 0.12);
+  group.add(trashGroup);
+  const trashBody = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.56, 8), matCoffeeDark);
+  trashBody.position.y = 0.28;
+  trashBody.castShadow = true;
+  trashGroup.add(trashBody);
+  const trashRim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.025, 6, 12), matTerracotta);
+  trashRim.rotation.x = Math.PI / 2;
+  trashRim.position.y = 0.56;
+  trashGroup.add(trashRim);
+
+  interactables.push({
+    id: 'trash-bin',
+    label: 'Tempat Sampah',
+    object: trashGroup,
+    getVerb: (holding) => (holding !== 'none' && holding !== 'cup_dirty' ? 'Buang' : 'Sentuh'),
+    interact: (ctx) => hooks.onTrashInteract(ctx, new THREE.Vector3(2.55, 0.6, backBarZ + 0.12)),
+  });
+
+  // ==================== DINE-IN TABLES (2 MEJA, 4 KURSI) ====================
+  const tableCupMeshes = new Map<string, THREE.Group | null>();
+  const tableGroups = new Map<string, THREE.Group>();
+
+  const createDineTable = (id: string, label: string, x: number, z: number) => {
     const tableGroup = new THREE.Group();
     tableGroup.position.set(x, 0, z);
     group.add(tableGroup);
+    tableGroups.set(id, tableGroup);
+    tableCupMeshes.set(id, null);
 
     addContactShadow(x, z, 1.85, 1.85);
 
@@ -816,7 +735,6 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     top.receiveShadow = true;
     tableGroup.add(top);
 
-    // 2 chairs facing each other
     [-0.78, 0.78].forEach((cz, idx) => {
       const chair = new THREE.Group();
       chair.position.set(0, 0, cz);
@@ -845,78 +763,52 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       });
     });
 
-    // Small vase center
     const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 0.14, 8), matWainscot);
     vase.position.set(0.28, 0.84, -0.24);
     tableGroup.add(vase);
 
-    let cupState: HeldItemType = 'none';
-    let cupMesh: THREE.Group | null = null;
-
-    const refreshCup = (animate = false) => {
-      if (cupMesh) {
-        tableGroup.remove(cupMesh);
-        cupMesh = null;
-      }
-      if (cupState !== 'none') {
-        cupMesh = createTableCupMesh(cupState);
-        cupMesh.position.set(-0.08, 0.775, 0.08);
-        tableGroup.add(cupMesh);
-        if (animate) registerDropAnim(cupMesh, 0.775);
-      }
-    };
-
-    colliders.push({
-      minX: x - 0.6,
-      maxX: x + 0.6,
-      minZ: z - 0.96,
-      maxZ: z + 0.96,
-    });
+    colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.96, maxZ: z + 0.96 });
 
     interactables.push({
       id,
-      label: id === 'table-1' ? 'Meja 1' : 'Meja 2',
+      label,
       object: tableGroup,
       getVerb: (holding) => {
-        if (cupState === 'none' && holding !== 'none') return 'Taruh';
-        if (cupState !== 'none' && holding === 'none') return 'Ambil';
+        const st = hooks.getTableCupState(id);
+        if (st === 'dirty' && holding === 'none') return 'Bersihkan';
+        if (hooks.canServeTable(id, holding)) return 'Sajikan';
         return 'Sentuh';
       },
-      interact: (ctx) => {
-        ctx.playHandAction();
-        ctx.triggerHaptic(16);
-        if (cupState === 'none' && ctx.holding !== 'none') {
-          cupState = ctx.holding;
-          ctx.setHolding('none');
-          refreshCup(true);
-          ctx.showToast(
-            cupState === 'cup_coffee'
-              ? `Kopi ditaruh di ${id === 'table-1' ? 'Meja 1' : 'Meja 2'}.`
-              : `Gelas kosong ditaruh di ${id === 'table-1' ? 'Meja 1' : 'Meja 2'}.`
-          );
-        } else if (cupState !== 'none' && ctx.holding === 'none') {
-          const picked = cupState;
-          cupState = 'none';
-          refreshCup(false);
-          ctx.setHolding(picked);
-          ctx.showToast(`Gelas diambil dari ${id === 'table-1' ? 'Meja 1' : 'Meja 2'}.`);
-        } else {
-          ctx.showToast(`${id === 'table-1' ? 'Meja 1' : 'Meja 2'} rapi dan siap digunakan.`);
-        }
-      },
+      interact: (ctx) => hooks.onTableInteract(id, ctx, new THREE.Vector3(x, 0.9, z)),
     });
   };
 
-  createDineTable('table-1', -2.75, 1.55);
-  createDineTable('table-2', 2.75, 1.55);
+  createDineTable('table-1', 'Meja 1', -2.75, 1.55);
+  createDineTable('table-2', 'Meja 2', 2.75, 1.55);
 
-  // ==================== COZY DECOR (PLANTS, PENDANTS, ART) ====================
+  const setTableVisualCup = (tableId: string, mode: 'none' | 'coffee' | 'dirty') => {
+    const tg = tableGroups.get(tableId);
+    if (!tg) return;
+    const prev = tableCupMeshes.get(tableId);
+    if (prev) {
+      tg.remove(prev);
+      tableCupMeshes.set(tableId, null);
+    }
+    if (mode !== 'none') {
+      const mesh = createTableCupMesh(mode === 'dirty');
+      mesh.position.set(-0.08, 0.775, 0.08);
+      tg.add(mesh);
+      tableCupMeshes.set(tableId, mesh);
+      registerDropAnim(mesh, 0.775);
+    }
+  };
+
+  // ==================== COZY DECOR & AMBIENT DUST ====================
   const createPlant = (x: number, z: number, scale = 1) => {
     const plant = new THREE.Group();
     plant.position.set(x, 0, z);
     plant.scale.setScalar(scale);
     group.add(plant);
-
     addContactShadow(x, z, 0.72 * scale, 0.72 * scale);
 
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.17, 0.42, 8), matTerracotta);
@@ -934,7 +826,6 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       leaf.castShadow = true;
       plant.add(leaf);
     }
-
     colliders.push({
       minX: x - 0.28 * scale,
       maxX: x + 0.28 * scale,
@@ -942,13 +833,11 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       maxZ: z + 0.28 * scale,
     });
   };
-
   createPlant(-4.35, -3.55, 1.1);
   createPlant(4.35, -3.55, 1.1);
   createPlant(-4.35, 3.45, 0.95);
   createPlant(4.35, 3.45, 0.95);
 
-  // Hanging Pendant Lamps
   const pendantBulbs: THREE.MeshStandardMaterial[] = [];
   const pendantPositions: Array<[number, number]> = [
     [-1.6, counterZ],
@@ -981,30 +870,21 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     group.add(bulb);
   });
 
-  // Framed Cozy Wall Art on Left Wall
-  const createPainting = (z: number, accentHex: string) => {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 0.72), matWoodDark);
-    frame.position.set(-halfW + 0.04, 1.98, z);
-    group.add(frame);
-
-    const canvas = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.58, 0.8),
-      new THREE.MeshStandardMaterial({ color: PALETTE.cream, roughness: 0.85 })
-    );
-    canvas.rotation.y = Math.PI / 2;
-    canvas.position.set(-halfW + 0.075, 1.98, z);
-    group.add(canvas);
-
-    const artShape = new THREE.Mesh(
-      new THREE.CircleGeometry(0.18, 12),
-      new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.75 })
-    );
-    artShape.rotation.y = Math.PI / 2;
-    artShape.position.set(-halfW + 0.078, 2.04, z);
-    group.add(artShape);
-  };
-  createPainting(-0.6, PALETTE.terracotta);
-  createPainting(1.6, PALETTE.sage);
+  // Ambient dust motes in sunlight
+  const dustCount = 48;
+  const dustPositions = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    dustPositions[i * 3] = (Math.random() - 0.5) * 7.5;
+    dustPositions[i * 3 + 1] = 0.8 + Math.random() * 2.4;
+    dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 6.5;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  const dustPoints = new THREE.Points(
+    dustGeo,
+    new THREE.PointsMaterial({ color: '#FFF0D4', size: 0.04, transparent: true, opacity: 0.45, depthWrite: false })
+  );
+  group.add(dustPoints);
 
   const setDoorColliderActive = (active: boolean) => {
     if (active) {
@@ -1016,37 +896,56 @@ export function buildCafeRoom(): CafeRoomBuildResult {
   };
   setDoorColliderActiveFn = setDoorColliderActive;
 
-  // Dynamic Lighting & Prop Animation Update
-  const update = (dt: number, gameHour: number) => {
-    // Door smooth ease-out-back animation
-    if (doorProgress < 1) {
-      doorProgress = Math.min(1, doorProgress + dt * 2.1);
-      const eased = easeOutBack(doorProgress);
-      doorAnim = doorStart + (doorTarget - doorStart) * eased;
-      doorPivot.rotation.y = -doorAnim * (Math.PI * 0.56);
+  const pulseDoorOpenForNpc = () => {
+    if (!doorOpen) {
+      doorVel += 4.5;
+      npcDoorAutoCloseTimer = 1.6;
+    }
+  };
+
+  let dustTime = 0;
+
+  const update = (dt: number, gameHour: number, isLowQuality: boolean) => {
+    // Door spring-damper easing
+    const targetDoor = doorOpen || npcDoorAutoCloseTimer > 0 ? 1 : 0;
+    if (npcDoorAutoCloseTimer > 0) npcDoorAutoCloseTimer = Math.max(0, npcDoorAutoCloseTimer - dt);
+    const springK = 36;
+    const damping = 9.5;
+    const acc = (targetDoor - doorAngle) * springK - doorVel * damping;
+    doorVel += acc * dt;
+    doorAngle += doorVel * dt;
+    doorPivot.rotation.y = -doorAngle * (Math.PI * 0.56);
+
+    // Espresso machine secondary motion (vibration + gauge needle + stream + LED)
+    const brewing = hooks.isBrewing();
+    const brewP = hooks.getBrewProgress();
+    brewStream.visible = brewing;
+    brewCremaCup.visible = brewing;
+    if (brewing) {
+      espressoGroup.position.x = -1.55 + Math.sin(performance.now() * 0.08) * 0.004;
+      gaugeNeedle.rotation.z = THREE.MathUtils.lerp(0.9, -1.2, Math.min(1, brewP * 1.25));
+      emLedMat.emissive.set(brewP >= 0.42 && brewP <= 0.72 ? '#7A8B6F' : '#C4663F');
+      brewCremaCup.scale.y = 0.75 + Math.min(0.45, brewP * 0.5);
+    } else {
+      espressoGroup.position.x = -1.55;
+      gaugeNeedle.rotation.z = THREE.MathUtils.lerp(gaugeNeedle.rotation.z, 0.9, Math.min(1, dt * 5));
+      emLedMat.emissive.set('#FFD7A3');
     }
 
-    // Espresso subtle bounce feedback
-    if (espressoBounce > 0) {
-      espressoBounce = Math.max(0, espressoBounce - dt * 3.8);
-      const s = 1 + Math.sin(espressoBounce * Math.PI) * 0.06;
-      espressoGroup.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s));
-    }
-
-    // Grinder hopper wobble feedback
-    if (grinderSpin > 0) {
-      grinderSpin = Math.max(0, grinderSpin - dt);
-      grinderGroup.rotation.y = Math.sin(grinderSpin * 28) * 0.04;
+    // Grinder wobble
+    if (grinderWobble > 0) {
+      grinderWobble = Math.max(0, grinderWobble - dt);
+      grinderGroup.rotation.y = Math.sin(grinderWobble * 36) * 0.05;
     } else {
       grinderGroup.rotation.y = 0;
     }
 
-    // Animasi easing saat gelas ditaruh di permukaan
+    // Cup drop ease-out-back
     for (let i = cupDropAnims.length - 1; i >= 0; i--) {
       const anim = cupDropAnims[i];
       anim.progress = Math.min(1, anim.progress + dt * 4.2);
       const e = easeOutBack(anim.progress);
-      anim.mesh.position.y = THREE.MathUtils.lerp(anim.targetY + 0.14, anim.targetY, e);
+      anim.mesh.position.y = THREE.MathUtils.lerp(anim.targetY + 0.12, anim.targetY, e);
       const sxz = THREE.MathUtils.lerp(0.88, 1.0, e);
       const sy = THREE.MathUtils.lerp(1.12, 1.0, e);
       anim.mesh.scale.set(sxz, sy, sxz);
@@ -1057,25 +956,31 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       }
     }
 
-    // Dynamic lighting curve: pagi keemasan (8-10), siang netral (11-16), sore-malam hangat (17-22)
-    const dayT = Math.max(0, Math.min(1, (gameHour - 6) / 16));
-    const sunElev = Math.sin(dayT * Math.PI);
-    const isEvening = gameHour >= 17.5;
+    // Dust motes drift
+    dustPoints.visible = !isLowQuality;
+    if (!isLowQuality) {
+      dustTime += dt;
+      dustPoints.rotation.y = dustTime * 0.025;
+      dustPoints.position.y = Math.sin(dustTime * 0.6) * 0.08;
+    }
 
-    if (isEvening) {
-      const nightT = Math.min(1, (gameHour - 17.5) / 4.0);
-      sunLight.color.lerp(new THREE.Color('#FF9F68'), nightT * 0.08);
-      sunLight.intensity = THREE.MathUtils.lerp(1.4, 0.35, nightT);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.8, 0.38, nightT);
-      warmBarLight.intensity = THREE.MathUtils.lerp(4.6, 8.2, nightT);
-      warmSeatingLight.intensity = THREE.MathUtils.lerp(3.4, 6.8, nightT);
-      pendantBulbs.forEach((b) => (b.emissiveIntensity = THREE.MathUtils.lerp(1.8, 2.8, nightT)));
+    // Dynamic lighting: pagi keemasan (8-10), siang netral (11-16), sore jingga (16.5-21)
+    if (gameHour < 10.5) {
+      const tMorning = Math.max(0, (gameHour - 8) / 2.5);
+      sunLight.color.set('#FFD4A1').lerp(new THREE.Color('#FFF2DF'), tMorning);
+      sunLight.intensity = 1.45 + tMorning * 0.35;
+      warmBarLight.intensity = 4.6;
+    } else if (gameHour < 16.5) {
+      sunLight.color.set('#FFF2DF');
+      sunLight.intensity = 1.8;
+      warmBarLight.intensity = 3.8;
     } else {
-      sunLight.intensity = 0.9 + sunElev * 0.9;
-      hemiLight.intensity = 0.72 + sunElev * 0.2;
-      warmBarLight.intensity = 4.2;
-      warmSeatingLight.intensity = 3.2;
-      pendantBulbs.forEach((b) => (b.emissiveIntensity = 1.6));
+      const tEvening = Math.min(1, (gameHour - 16.5) / 4.0);
+      sunLight.color.set('#FFF2DF').lerp(new THREE.Color('#FF9659'), tEvening);
+      sunLight.intensity = THREE.MathUtils.lerp(1.75, 0.55, tEvening);
+      warmBarLight.intensity = THREE.MathUtils.lerp(4.2, 8.2, tEvening);
+      warmSeatingLight.intensity = THREE.MathUtils.lerp(3.2, 6.8, tEvening);
+      pendantBulbs.forEach((b) => (b.emissiveIntensity = THREE.MathUtils.lerp(1.6, 2.7, tEvening)));
     }
   };
 
@@ -1083,7 +988,15 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     group,
     colliders,
     interactables,
+    positions: {
+      door: doorWorldPos,
+      grinder: grinderWorldPos,
+      espresso: espressoWorldPos,
+      register: registerWorldPos,
+    },
     update,
     setDoorColliderActive,
+    setTableVisualCup,
+    pulseDoorOpenForNpc,
   };
 }

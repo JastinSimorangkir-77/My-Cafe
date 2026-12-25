@@ -1,17 +1,47 @@
 import * as THREE from 'three';
 
+export type MusicMood = 'cozy' | 'somber' | 'silent';
+
 /**
  * Audio prosedural berbasis Web Audio API (tanpa file aset eksternal).
- * Mendukung positional audio 3D untuk grinder, mesin espresso, bel pintu, dan kasir,
- * ditambah ambient suasana cafe lembut.
+ * - Backsound musik cafe hangat (akord Rhodes lo-fi + melodi petikan lembut)
+ * - Mood adaptif untuk cinematic pembuka (somber -> cozy)
+ * - Positional audio 3D untuk grinder, mesin espresso, bel pintu, dan kasir
+ * - Ambient ruangan cafe & detak jam untuk adegan pembuka
  */
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+
   private muted = false;
+  private musicEnabled = true;
+  private musicMood: MusicMood = 'cozy';
   private unlocked = false;
+  private musicTimerId: number | null = null;
+  private chordStep = 0;
+
+  // Progresi akord hangat lo-fi cafe (Fmaj7 - Em7 - Dm7 - Cmaj7)
+  private readonly cozyChords: number[][] = [
+    [174.61, 220.0, 261.63, 329.63],
+    [164.81, 196.0, 246.94, 293.66],
+    [146.83, 174.61, 220.0, 261.63],
+    [130.81, 196.0, 246.94, 329.63],
+  ];
+
+  // Progresi melankolis lambat untuk pembuka (Dm - Am - Bb - A)
+  private readonly somberChords: number[][] = [
+    [146.83, 174.61, 220.0],
+    [110.0, 164.81, 196.0],
+    [116.54, 174.61, 233.08],
+    [110.0, 164.81, 220.0],
+  ];
+
+  private readonly cozyMelody: number[] = [
+    523.25, 440.0, 392.0, 329.63, 349.23, 392.0, 440.0, 523.25,
+  ];
 
   public unlock(): void {
     if (this.unlocked) {
@@ -21,28 +51,58 @@ export class AudioManager {
       return;
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.72;
+    this.masterGain.gain.value = this.muted ? 0 : 0.78;
     this.masterGain.connect(this.ctx.destination);
+
+    this.musicGain = this.ctx.createGain();
+    this.musicGain.gain.value = this.musicEnabled ? 0.34 : 0;
+    this.musicGain.connect(this.masterGain);
 
     this.noiseBuffer = this.createNoiseBuffer(this.ctx);
     this.startAmbientBed();
+    this.startMusicLoop();
     this.unlocked = true;
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.78, this.ctx.currentTime, 0.06);
     }
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(enabled ? 0.34 : 0, this.ctx.currentTime, 0.12);
+    }
+  }
+
+  public isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  public setMusicMood(mood: MusicMood): void {
+    this.musicMood = mood;
+    if (this.musicGain && this.ctx) {
+      const target = !this.musicEnabled ? 0 : mood === 'silent' ? 0 : mood === 'somber' ? 0.24 : 0.34;
+      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.35);
+    }
+    if (this.ambientGain && this.ctx) {
+      const amb = mood === 'cozy' ? 0.042 : 0.015;
+      this.ambientGain.gain.setTargetAtTime(amb, this.ctx.currentTime, 0.4);
+    }
   }
 
   public updateListener(camera: THREE.Camera): void {
@@ -103,16 +163,99 @@ export class AudioManager {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 420;
+    filter.frequency.value = 400;
     filter.Q.value = 0.6;
 
     this.ambientGain = this.ctx.createGain();
-    this.ambientGain.gain.value = 0.045;
+    this.ambientGain.gain.value = 0.04;
 
     src.connect(filter);
     filter.connect(this.ambientGain);
     this.ambientGain.connect(this.masterGain);
     src.start();
+  }
+
+  private startMusicLoop(): void {
+    if (this.musicTimerId !== null) return;
+    const playStep = () => {
+      if (!this.ctx || !this.musicGain || this.muted || !this.musicEnabled || this.musicMood === 'silent') {
+        return;
+      }
+      if (this.ctx.state !== 'running') return;
+
+      const now = this.ctx.currentTime;
+      const isSomber = this.musicMood === 'somber';
+      const chords = isSomber ? this.somberChords : this.cozyChords;
+      const chord = chords[this.chordStep % chords.length];
+      const dur = isSomber ? 3.2 : 2.75;
+
+      // Akord elektrik piano hangat (low-passed sine/triangle)
+      const chordFilter = this.ctx.createBiquadFilter();
+      chordFilter.type = 'lowpass';
+      chordFilter.frequency.value = isSomber ? 620 : 980;
+      chordFilter.connect(this.musicGain);
+
+      chord.forEach((freq, i) => {
+        const osc = this.ctx!.createOscillator();
+        const g = this.ctx!.createGain();
+        osc.type = i === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+
+        const start = now + i * 0.04;
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(isSomber ? 0.09 : 0.11, start + 0.14);
+        g.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+
+        osc.connect(g);
+        g.connect(chordFilter);
+        osc.start(start);
+        osc.stop(start + dur + 0.08);
+      });
+
+      // Melodi petikan lembut pada suasana cozy
+      if (!isSomber) {
+        const noteIdx = (this.chordStep * 2) % this.cozyMelody.length;
+        [0, 1].forEach((offset) => {
+          const melFreq = this.cozyMelody[(noteIdx + offset) % this.cozyMelody.length];
+          const mStart = now + 0.55 + offset * 0.92;
+          const osc = this.ctx!.createOscillator();
+          const g = this.ctx!.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(melFreq, mStart);
+          g.gain.setValueAtTime(0.0001, mStart);
+          g.gain.linearRampToValueAtTime(0.065, mStart + 0.05);
+          g.gain.exponentialRampToValueAtTime(0.0006, mStart + 0.95);
+          osc.connect(g);
+          g.connect(this.musicGain!);
+          osc.start(mStart);
+          osc.stop(mStart + 1.0);
+        });
+      }
+
+      this.chordStep += 1;
+    };
+
+    playStep();
+    this.musicTimerId = window.setInterval(playStep, 2800);
+  }
+
+  /** Detak jam untuk adegan sunyi pada opening cinematic */
+  public playClockTick(isTock = false): void {
+    if (!this.ctx || this.muted) return;
+    const dest = this.createPanner();
+    if (!dest) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isTock ? 920 : 1180, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.035);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.06);
   }
 
   /** Bel kecil kuningan saat pintu dibuka/pelanggan masuk */
@@ -221,7 +364,7 @@ export class AudioManager {
     src.stop(now + duration + 0.06);
   }
 
-  /** Clink halus saat mengambil / menaruh gelas */
+  /** Clink halus saat mengambil / menaruh gelas atau croissant */
   public playCupClink(pos?: THREE.Vector3): void {
     if (!this.ctx || this.muted) return;
     const dest = this.createPanner(pos);
@@ -262,6 +405,10 @@ export class AudioManager {
   }
 
   public dispose(): void {
+    if (this.musicTimerId !== null) {
+      clearInterval(this.musicTimerId);
+      this.musicTimerId = null;
+    }
     this.ctx?.close().catch(() => {});
     this.ctx = null;
   }

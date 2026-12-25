@@ -30,6 +30,7 @@ export class EconomySystem {
     water: STOCK_CONFIG.initial.water,
     cupTakeaway: STOCK_CONFIG.initial.cupTakeaway,
     cupCeramic: STOCK_CONFIG.initial.cupCeramic,
+    croissant: STOCK_CONFIG.initial.croissant,
   };
 
   // Statistik hari berjalan

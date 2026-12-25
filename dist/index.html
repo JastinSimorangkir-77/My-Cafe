@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#2B1D16" />
+    <title>My Cafe</title>
+    <script type="module" crossorigin src="./assets/index-C1Ic6dgl.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CW7kzNEK.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Minimal HUD -->
+      <div id="hud" class="hud" aria-hidden="true">
+        <div class="hud-top">
+          <div class="hud-cluster">
+            <div class="hud-pill hud-money" id="hud-money">$500</div>
+            <div class="hud-pill hud-level">
+              <span id="hud-level-text">Lv 1</span>
+              <div class="xp-bar"><div class="xp-bar-fill" id="hud-xp-fill"></div></div>
+            </div>
+            <div class="hud-pill hud-day" id="hud-day">Hari 1 • Persiapan</div>
+          </div>
+
+          <div class="hud-cluster hud-center-info">
+            <div class="hud-pill hud-clock" id="hud-clock">08:00</div>
+            <div class="hud-pill hud-rating" id="hud-rating">★ 5.0</div>
+          </div>
+
+          <div class="hud-cluster hud-actions">
+            <button type="button" id="btn-pos-open" class="hud-btn hud-btn-accent" title="Kasir, Stok & Hari">
+              Kasir
+            </button>
+            <button type="button" id="btn-quality" class="hud-btn" title="Ubah kualitas grafis">
+              Sedang
+            </button>
+            <button type="button" id="btn-pause" class="hud-btn" title="Menu (Esc)">
+              Menu
+            </button>
+          </div>
+        </div>
+
+        <!-- Order Tickets Strip (Diegetic Styled) -->
+        <div id="order-tickets" class="order-tickets"></div>
+
+        <!-- Brewing Timing Window Bar -->
+        <div id="brew-bar" class="brew-bar hidden">
+          <div class="brew-bar-title">Seduh Espresso — Tekan <strong>E</strong> / Tap di zona hijau!</div>
+          <div class="brew-track">
+            <div class="brew-zone-perfect"></div>
+            <div id="brew-cursor" class="brew-cursor"></div>
+          </div>
+          <div class="brew-labels">
+            <span>Kurang</span>
+            <span>PAS</span>
+            <span>Berlebih</span>
+          </div>
+        </div>
+
+        <div id="hud-holding" class="hud-holding hidden"></div>
+
+        <!-- Subtle center reticle & contextual interaction prompt -->
+        <div class="reticle-wrap">
+          <div id="reticle" class="reticle"></div>
+          <button type="button" id="interact-prompt" class="interact-prompt hidden">
+            <span class="interact-key" id="interact-key">E</span>
+            <span class="interact-action" id="interact-action">Sentuh</span>
+            <span class="interact-name" id="interact-name">Objek</span>
+          </button>
+        </div>
+
+        <!-- Toast & Juicy Popups -->
+        <div id="toast" class="toast hidden"></div>
+        <div id="fx-layer" class="fx-layer"></div>
+      </div>
+
+      <!-- Mobile Dual-Stick Controls -->
+      <div id="mobile-controls" class="mobile-controls hidden">
+        <div class="stick-zone stick-zone-left" id="stick-left-zone">
+          <div class="stick-base" id="stick-left-base">
+            <div class="stick-thumb"></div>
+          </div>
+        </div>
+        <div class="stick-zone stick-zone-right" id="stick-right-zone">
+          <div class="stick-base stick-base-look" id="stick-right-base">
+            <div class="stick-thumb"></div>
+          </div>
+        </div>
+        <button type="button" id="mobile-interact-btn" class="mobile-interact-btn hidden">
+          Sentuh
+        </button>
+        <button type="button" id="mobile-sprint-btn" class="mobile-sprint-btn">
+          Lari
+        </button>
+      </div>
+
+      <!-- Cash Register / Restock / Day Cycle Modal -->
+      <div id="modal-pos" class="overlay-menu hidden">
+        <div class="menu-card modal-wide">
+          <div class="menu-badge">TERMINAL KASIR & STOK</div>
+          <h2 class="modal-title" id="pos-title">Hari 1 • Persiapan</h2>
+          <div class="pos-stock-grid" id="pos-stock-grid"></div>
+          <div class="pos-restock-list" id="pos-restock-list"></div>
+          <div class="pos-footer-actions">
+            <button type="button" id="btn-loan" class="btn-secondary hidden">Pinjaman Darurat (+$150)</button>
+            <button type="button" id="btn-day-action" class="btn-primary">Buka Cafe</button>
+            <button type="button" id="btn-pos-close" class="btn-secondary">Kembali</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Daily P&L Report Modal (Staggered Reveal) -->
+      <div id="modal-report" class="overlay-menu hidden">
+        <div class="menu-card modal-wide">
+          <div class="menu-badge">LAPORAN HARIAN</div>
+          <h2 class="modal-title" id="report-title">Ringkasan Hari 1</h2>
+          <div class="report-rows" id="report-rows"></div>
+          <div class="pos-footer-actions">
+            <button type="button" id="btn-next-day" class="btn-primary">Mulai Hari Berikutnya</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop Start / Pause Overlay -->
+      <div id="overlay-menu" class="overlay-menu">
+        <div class="menu-card">
+          <div class="menu-badge">FASE 2 • OPERASIONAL CAFE</div>
+          <h1 class="menu-title">My Cafe</h1>
+          <p class="menu-subtitle">
+            Layani pelanggan takeaway & dine-in, giling kopi, jaga timing seduh, dan kelola stok harian.
+          </p>
+          <div class="menu-buttons">
+            <button type="button" id="btn-play" class="btn-primary">Mulai Main</button>
+          </div>
+          <div class="menu-hints">
+            <span><strong>WASD</strong> Jalan</span>
+            <span><strong>Mouse</strong> Lihat</span>
+            <span><strong>Shift</strong> Lari</span>
+            <span><strong>E</strong> Interaksi</span>
+            <span><strong>Esc</strong> Menu</span>
+          </div>
+          <div class="menu-quality-row">
+            <span>Kualitas Grafis:</span>
+            <div class="segmented" id="menu-quality-group">
+              <button type="button" data-quality="low">Rendah</button>
+              <button type="button" data-quality="medium" class="active">Sedang</button>
+              <button type="button" data-quality="high">Tinggi</button>
+            </div>
+          </div>
+          <div class="menu-quality-row menu-toggle-row">
+            <span>Head Bob (Goyangan Jalan):</span>
+            <button type="button" id="btn-headbob" class="toggle-btn active" aria-pressed="true">Aktif</button>
+          </div>
+          <div class="menu-quality-row menu-toggle-row">
+            <span>Goyangan Kamera Grinder:</span>
+            <button type="button" id="btn-shake" class="toggle-btn active" aria-pressed="true">Aktif</button>
+          </div>
+          <div class="menu-quality-row menu-toggle-row">
+            <span>Suara & Ambient Cafe:</span>
+            <button type="button" id="btn-audio" class="toggle-btn active" aria-pressed="true">Aktif</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Portrait Orientation Guard Overlay -->
+      <div id="rotate-overlay" class="rotate-overlay" aria-live="polite">
+        <div class="rotate-card">
+          <div class="rotate-icon" aria-hidden="true"></div>
+          <h2>Putar perangkat</h2>
+          <p>Gunakan mode lanskap untuk bermain My Cafe dengan nyaman.</p>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>

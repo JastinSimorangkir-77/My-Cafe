@@ -44,16 +44,28 @@ export const STOCK_CONFIG = {
     water: 18,
     cupTakeaway: 14,
     cupCeramic: 8,
+    croissant: 8,
   },
   restockPacks: {
     beans: { label: 'Biji Kopi (+12)', amount: 12, price: 24 },
     water: { label: 'Air Panas (+12)', amount: 12, price: 10 },
     cupTakeaway: { label: 'Gelas Takeaway (+10)', amount: 10, price: 14 },
     cupCeramic: { label: 'Gelas Keramik (+4)', amount: 4, price: 22 },
+    croissant: { label: 'Croissant (+6)', amount: 6, price: 18 },
   },
 } as const;
 
 export type DrinkId = 'espresso' | 'americano';
+
+export type SnackId = 'croissant';
+
+export const SNACK_CONFIG: Record<SnackId, { name: string; price: number; xp: number }> = {
+  croissant: {
+    name: 'Croissant',
+    price: 3,
+    xp: 8,
+  },
+};
 
 export const RECIPES: Record<
   DrinkId,
@@ -112,18 +124,28 @@ export const BREW_TIMING = {
 
 export const CUSTOMER_CONFIG = {
   maxActiveCustomers: 6,
+  /** Batas pelanggan bersamaan agar level awal santai dan tidak kewalahan */
+  maxConcurrentByLevel: (level: number): number => {
+    if (level <= 1) return 2;
+    if (level === 2) return 3;
+    if (level <= 4) return 4;
+    return 6;
+  },
   takeawayChance: 0.5,
-  patienceOrderSec: 38,
-  patienceWaitDrinkSec: 52,
-  drinkDurationSec: 9.0,
-  baseSpawnIntervalSec: 11.5,
-  rushSpawnIntervalSec: 6.2,
+  /** Peluang pelanggan memesan makanan ringan (Croissant) pendamping kopi */
+  snackChance: 0.45,
+  /** Waktu tunggu pelanggan: 5 menit (300 detik) */
+  patienceOrderSec: 300,
+  patienceWaitDrinkSec: 300,
+  drinkDurationSec: 12.0,
+  baseSpawnIntervalSec: 22.0,
+  rushSpawnIntervalSec: 14.0,
   morningRushStart: 8.5,
   morningRushEnd: 10.5,
   afternoonRushStart: 16.0,
   afternoonRushEnd: 18.5,
   walkSpeedMin: 1.35,
-  walkSpeedMax: 1.85,
+  walkSpeedMax: 1.75,
   ratingLossWalkout: 0.25,
   ratingGainPerfect: 0.08,
   ratingGainOk: 0.02,

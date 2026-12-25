@@ -1,4 +1,4 @@
-import { CUSTOMER_CONFIG, RECIPES, type DrinkId } from '../config/balance';
+import { CUSTOMER_CONFIG, RECIPES, SNACK_CONFIG, type DrinkId } from '../config/balance';
 
 export type OrderStatus =
   | 'menunggu'
@@ -20,6 +20,9 @@ export interface ActiveOrder {
   customerName: string;
   type: OrderType;
   drink: DrinkId;
+  wantsSnack: boolean;
+  snackServed: boolean;
+  drinkServed: boolean;
   status: OrderStatus;
   tableId: string | null;
   seatId: string | null;
@@ -45,10 +48,12 @@ export class OrderSystem {
     customerName: string;
     type: OrderType;
     drink: DrinkId;
+    wantsSnack?: boolean;
     tableId?: string | null;
     seatId?: string | null;
   }): ActiveOrder {
     const id = `ORD-${String(this.seq++).padStart(3, '0')}`;
+    const wantsSnack = params.wantsSnack ?? false;
     const recipe = RECIPES[params.drink];
     const order: ActiveOrder = {
       id,
@@ -56,6 +61,9 @@ export class OrderSystem {
       customerName: params.customerName,
       type: params.type,
       drink: params.drink,
+      wantsSnack,
+      snackServed: !wantsSnack,
+      drinkServed: false,
       status: 'menunggu',
       tableId: params.tableId ?? null,
       seatId: params.seatId ?? null,
@@ -63,7 +71,7 @@ export class OrderSystem {
       patienceLeft: CUSTOMER_CONFIG.patienceOrderSec,
       brewQuality: null,
       paidAtRegister: false,
-      price: recipe.price,
+      price: recipe.price + (wantsSnack ? SNACK_CONFIG.croissant.price : 0),
       tip: 0,
       createdAt: performance.now(),
     };

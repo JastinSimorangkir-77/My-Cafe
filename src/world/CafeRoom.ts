@@ -30,6 +30,7 @@ export interface RoomStationHooks {
   onDoorToggle: (open: boolean, pos: THREE.Vector3) => void;
   onTakeTakeawayCup: (ctx: InteractContext) => void;
   onTakeCeramicCup: (ctx: InteractContext) => void;
+  onTakeCroissant: (ctx: InteractContext) => void;
   onGrindCoffee: (ctx: InteractContext, pos: THREE.Vector3) => void;
   onEspressoInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
   onHotWaterInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
@@ -662,6 +663,38 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     object: kettleGroup,
     getVerb: (holding) => (isEspressoCup(holding) ? 'Seduh' : 'Sentuh'),
     interact: (ctx) => hooks.onHotWaterInteract(ctx, new THREE.Vector3(-0.6, backBarH + 0.3, backBarZ + 0.06)),
+  });
+
+  // 6b) Etalase Croissant (Makanan Ringan) di Meja Belakang
+  const pastryGroup = new THREE.Group();
+  pastryGroup.position.set(0.65, backBarH + 0.06, backBarZ + 0.08);
+  group.add(pastryGroup);
+
+  const pBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.44), matWoodDark);
+  pBase.position.y = 0.04;
+  pastryGroup.add(pBase);
+
+  const pGlass = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.32, 0.42), matGlass);
+  pGlass.position.y = 0.24;
+  pastryGroup.add(pGlass);
+
+  [-0.2, 0, 0.2].forEach((cx, i) => {
+    const croissant = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.028, 6, 8, Math.PI * 1.25),
+      new THREE.MeshStandardMaterial({ color: i === 1 ? '#C98A42' : '#DDA256', roughness: 0.7 })
+    );
+    croissant.position.set(cx, 0.13, 0);
+    croissant.rotation.x = Math.PI / 2;
+    croissant.rotation.z = i * 0.45;
+    pastryGroup.add(croissant);
+  });
+
+  interactables.push({
+    id: 'pastry-display',
+    label: 'Etalase Croissant',
+    object: pastryGroup,
+    getVerb: (holding) => (holding === 'none' ? 'Ambil' : holding === 'croissant' ? 'Taruh' : null),
+    interact: (ctx) => hooks.onTakeCroissant(ctx),
   });
 
   // 7) Sink on Back Bar (wash dirty cups)

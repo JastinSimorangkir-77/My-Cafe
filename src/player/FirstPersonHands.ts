@@ -16,6 +16,7 @@ export class FirstPersonHands {
   private readonly cupBody: THREE.Mesh;
   private readonly cupSleeve: THREE.Mesh;
   private readonly cupLiquid: THREE.Mesh;
+  private readonly croissantGroup = new THREE.Group();
 
   private bobTime = 0;
   private actionTimer = 0;
@@ -75,15 +76,40 @@ export class FirstPersonHands {
     this.cupGroup.position.set(-0.02, 0.06, -0.07);
     this.cupGroup.visible = false;
     this.rightHand.add(this.cupGroup);
+
+    // Croissant hangat di piring kecil kertas
+    const plate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.058, 0.008, 12),
+      new THREE.MeshStandardMaterial({ color: PALETTE.cream, roughness: 0.7 })
+    );
+    this.croissantGroup.add(plate);
+    const pastry = new THREE.Mesh(
+      new THREE.TorusGeometry(0.036, 0.019, 7, 10, Math.PI * 1.25),
+      new THREE.MeshStandardMaterial({ color: '#D99B52', roughness: 0.68 })
+    );
+    pastry.rotation.x = Math.PI / 2;
+    pastry.position.y = 0.018;
+    this.croissantGroup.add(pastry);
+    this.croissantGroup.position.set(-0.02, 0.045, -0.075);
+    this.croissantGroup.visible = false;
+    this.rightHand.add(this.croissantGroup);
   }
 
   public setHolding(item: HeldItemType): void {
     this.currentHolding = item;
     if (item === 'none') {
       this.cupGroup.visible = false;
+      this.croissantGroup.visible = false;
       return;
     }
 
+    if (item === 'croissant') {
+      this.cupGroup.visible = false;
+      this.croissantGroup.visible = true;
+      return;
+    }
+
+    this.croissantGroup.visible = false;
     this.cupGroup.visible = true;
     const isTakeaway = item.startsWith('cup_takeaway_');
     const bodyMat = this.cupBody.material as THREE.MeshStandardMaterial;

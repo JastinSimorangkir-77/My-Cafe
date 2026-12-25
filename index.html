@@ -46,6 +46,19 @@
         <!-- Order Tickets Strip (Diegetic Styled) -->
         <div id="order-tickets" class="order-tickets"></div>
 
+        <!-- Tutorial Mentor Card (Pak Raka) -->
+        <div id="tutorial-card" class="tutorial-card hidden">
+          <div class="tutorial-head">
+            <span id="tutorial-speaker" class="tutorial-speaker">Pak Raka</span>
+            <span id="tutorial-step" class="tutorial-step">1 / 6</span>
+          </div>
+          <p id="tutorial-text" class="tutorial-text"></p>
+          <div class="tutorial-actions">
+            <button type="button" id="btn-tutorial-close" class="btn-secondary">Lewati</button>
+            <button type="button" id="btn-tutorial-next" class="btn-primary btn-sm">Lanjut</button>
+          </div>
+        </div>
+
         <!-- Brewing Timing Window Bar -->
         <div id="brew-bar" class="brew-bar hidden">
           <div class="brew-bar-title">Seduh Espresso — Tekan <strong>E</strong> / Tap di zona hijau!</div>
@@ -134,6 +147,10 @@
           </p>
           <div class="menu-buttons">
             <button type="button" id="btn-play" class="btn-primary">Mulai Main</button>
+            <div class="menu-sub-buttons">
+              <button type="button" id="btn-replay-story" class="btn-secondary">Putar Cerita</button>
+              <button type="button" id="btn-replay-tutorial" class="btn-secondary">Panduan</button>
+            </div>
           </div>
           <div class="menu-hints">
             <span><strong>WASD</strong> Jalan</span>
@@ -159,9 +176,24 @@
             <button type="button" id="btn-shake" class="toggle-btn active" aria-pressed="true">Aktif</button>
           </div>
           <div class="menu-quality-row menu-toggle-row">
-            <span>Suara & Ambient Cafe:</span>
+            <span>Musik Latar (Backsound):</span>
+            <button type="button" id="btn-music" class="toggle-btn active" aria-pressed="true">Aktif</button>
+          </div>
+          <div class="menu-quality-row menu-toggle-row">
+            <span>Efek Suara & Ambient:</span>
             <button type="button" id="btn-audio" class="toggle-btn active" aria-pressed="true">Aktif</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Opening Cinematic Letterbox Overlay -->
+      <div id="cinematic-overlay" class="cinematic-overlay hidden">
+        <div class="letterbox-bar letterbox-top">
+          <span id="cinematic-title" class="cinematic-title">1. Hari Terakhir</span>
+          <button type="button" id="btn-skip-cinematic" class="btn-skip-cinematic">Lewati ▸</button>
+        </div>
+        <div class="letterbox-bar letterbox-bottom">
+          <p id="cinematic-subtitle" class="cinematic-subtitle"></p>
         </div>
       </div>
 

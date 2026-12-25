@@ -6,11 +6,14 @@ import type { InteractionTarget } from '../interaction/InteractionSystem';
 
 export interface HudCallbacks {
   onPlay: () => void;
+  onReplayStory: () => void;
+  onReplayTutorial: () => void;
   onPauseClick: () => void;
   onCycleQuality: () => void;
   onSelectQuality: (preset: QualityPreset) => void;
   onToggleHeadBob: () => void;
   onToggleShake: () => void;
+  onToggleMusic: () => void;
   onToggleAudio: () => void;
   onInteractClick: () => void;
   onOpenPos: () => void;
@@ -42,12 +45,15 @@ export class HudUI {
 
   private readonly menuOverlayEl = document.getElementById('overlay-menu')!;
   private readonly playBtn = document.getElementById('btn-play')!;
+  private readonly replayStoryBtn = document.getElementById('btn-replay-story')!;
+  private readonly replayTutorialBtn = document.getElementById('btn-replay-tutorial')!;
   private readonly pauseBtn = document.getElementById('btn-pause')!;
   private readonly posOpenBtn = document.getElementById('btn-pos-open')!;
   private readonly qualityBtn = document.getElementById('btn-quality')!;
   private readonly qualityGroup = document.getElementById('menu-quality-group')!;
   private readonly headBobBtn = document.getElementById('btn-headbob')!;
   private readonly shakeBtn = document.getElementById('btn-shake')!;
+  private readonly musicBtn = document.getElementById('btn-music')!;
   private readonly audioBtn = document.getElementById('btn-audio')!;
 
   private readonly posModalEl = document.getElementById('modal-pos')!;
@@ -71,6 +77,8 @@ export class HudUI {
     this.promptKeyEl.textContent = isMobile ? 'Tap' : 'E';
 
     this.playBtn.addEventListener('click', () => callbacks.onPlay());
+    this.replayStoryBtn.addEventListener('click', () => callbacks.onReplayStory());
+    this.replayTutorialBtn.addEventListener('click', () => callbacks.onReplayTutorial());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
     this.posOpenBtn.addEventListener('click', () => callbacks.onOpenPos());
     this.posCloseBtn.addEventListener('click', () => callbacks.onClosePos());
@@ -81,6 +89,7 @@ export class HudUI {
     this.qualityBtn.addEventListener('click', () => callbacks.onCycleQuality());
     this.headBobBtn.addEventListener('click', () => callbacks.onToggleHeadBob());
     this.shakeBtn.addEventListener('click', () => callbacks.onToggleShake());
+    this.musicBtn.addEventListener('click', () => callbacks.onToggleMusic());
     this.audioBtn.addEventListener('click', () => callbacks.onToggleAudio());
     this.promptEl.addEventListener('click', () => callbacks.onInteractClick());
 
@@ -126,6 +135,7 @@ export class HudUI {
       <div class="stock-chip"><span>Air Panas</span><span>${stock.water}</span></div>
       <div class="stock-chip"><span>Gelas Takeaway</span><span>${stock.cupTakeaway}</span></div>
       <div class="stock-chip"><span>Gelas Keramik</span><span>${stock.cupCeramic}</span></div>
+      <div class="stock-chip"><span>Croissant</span><span>${stock.croissant}</span></div>
     `;
     this.loanBtn.classList.toggle('hidden', !canTakeLoan);
     this.dayActionBtn.textContent = phase === 'prep' ? 'Buka Cafe' : 'Tutup Hari & Laporan';
@@ -175,6 +185,12 @@ export class HudUI {
     this.shakeBtn.classList.toggle('active', enabled);
     this.shakeBtn.textContent = enabled ? 'Aktif' : 'Mati';
     this.shakeBtn.setAttribute('aria-pressed', String(enabled));
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicBtn.classList.toggle('active', enabled);
+    this.musicBtn.textContent = enabled ? 'Aktif' : 'Mati';
+    this.musicBtn.setAttribute('aria-pressed', String(enabled));
   }
 
   public setAudioEnabled(enabled: boolean): void {
@@ -266,6 +282,10 @@ export class HudUI {
       .map((o) => {
         const ratio = Math.max(0, Math.min(100, (o.patienceLeft / o.patienceMax) * 100));
         const drinkName = o.drink === 'espresso' ? 'Espresso' : 'Americano';
+        const snackPart = o.wantsSnack ? (o.snackServed ? ' + Croissant ✓' : ' + Croissant') : '';
+        const secs = Math.max(0, Math.ceil(o.patienceLeft));
+        const mm = Math.floor(secs / 60);
+        const ss = String(secs % 60).padStart(2, '0');
         const tag = o.type === 'takeaway' ? 'Takeaway' : o.tableId === 'table-1' ? 'Meja 1' : 'Meja 2';
         const barColor = ratio > 55 ? '#7A8B6F' : ratio > 25 ? '#CFA052' : '#C4663F';
         return `
@@ -274,8 +294,8 @@ export class HudUI {
               <span>${o.customerName}</span>
               <span class="ticket-tag ${o.type === 'dine_in' ? 'dine' : ''}">${tag}</span>
             </div>
-            <div class="ticket-drink">${drinkName}</div>
-            <div class="ticket-status">Status: ${o.status}</div>
+            <div class="ticket-drink">${drinkName}${o.drinkServed ? ' ✓' : ''}${snackPart}</div>
+            <div class="ticket-status">Status: ${o.status} • ${mm}:${ss}</div>
             <div class="ticket-bar"><div class="ticket-bar-fill" style="width:${ratio}%;background:${barColor}"></div></div>
           </div>
         `;

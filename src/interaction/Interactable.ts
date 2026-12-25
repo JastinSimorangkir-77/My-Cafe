@@ -23,7 +23,8 @@ export type HeldItemType =
   | 'cup_ceramic_espresso'
   | 'cup_takeaway_americano'
   | 'cup_ceramic_americano'
-  | 'cup_dirty';
+  | 'cup_dirty'
+  | 'croissant';
 
 export interface HeldCupMeta {
   quality: BrewQuality | null;
@@ -96,6 +97,8 @@ export function getHeldLabel(item: HeldItemType): string {
       return 'Americano (Keramik)';
     case 'cup_dirty':
       return 'Gelas Keramik Kotor';
+    case 'croissant':
+      return 'Croissant Hangat';
     default:
       return '';
   }

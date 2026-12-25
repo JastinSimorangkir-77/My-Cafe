@@ -245,12 +245,36 @@ export class CustomerManager {
     for (const c of this.pool) {
       if ((c.behavior === 'waiting_pickup' || c.behavior === 'walking_to_pickup') && c.orderId) {
         const order = this.orders.getOrder(c.orderId);
-        if (order && order.type === 'takeaway' && order.drink === drink && order.status !== 'selesai') {
+        if (order && order.type === 'takeaway' && order.drink === drink && !order.drinkServed && order.status !== 'selesai') {
           return { customerId: c.id, order };
         }
       }
     }
     return null;
+  }
+
+  public getPickupSnackCustomer(): { customerId: string; order: ActiveOrder } | null {
+    for (const c of this.pool) {
+      if ((c.behavior === 'waiting_pickup' || c.behavior === 'walking_to_pickup') && c.orderId) {
+        const order = this.orders.getOrder(c.orderId);
+        if (order && order.type === 'takeaway' && order.wantsSnack && !order.snackServed && order.status !== 'selesai') {
+          return { customerId: c.id, order };
+        }
+      }
+    }
+    return null;
+  }
+
+  public getDineInSnackOrder(tableId: string): ActiveOrder | undefined {
+    for (const c of this.pool) {
+      if (c.behavior === 'sitting_waiting' && c.orderId) {
+        const order = this.orders.getOrder(c.orderId);
+        if (order && order.tableId === tableId && order.wantsSnack && !order.snackServed && order.status !== 'selesai') {
+          return order;
+        }
+      }
+    }
+    return undefined;
   }
 
   public confirmOrderTaken(customerId: string): void {
@@ -333,7 +357,16 @@ export class CustomerManager {
     });
   }
 
-  private spawnCustomer(): void {
+  public countActive(): number {
+    let n = 0;
+    for (const c of this.pool) {
+      if (c.behavior !== 'inactive') n += 1;
+    }
+    return n;
+  }
+
+  private spawnCustomer(playerLevel: number): void {
+    if (this.countActive() >= CUSTOMER_CONFIG.maxConcurrentByLevel(playerLevel)) return;
     const slot = this.pool.find((c) => c.behavior === 'inactive');
     if (!slot) return;
 
@@ -367,11 +400,13 @@ export class CustomerManager {
       SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)]
     );
 
+    const wantsSnack = Math.random() < CUSTOMER_CONFIG.snackChance;
     const order = this.orders.createOrder({
       customerId: slot.id,
       customerName: slot.name,
       type,
       drink,
+      wantsSnack,
       tableId: type === 'dine_in' && freeSeat ? freeSeat.tableId : null,
       seatId: type === 'dine_in' && freeSeat ? freeSeat.id : null,
     });
@@ -420,12 +455,12 @@ export class CustomerManager {
     c.badgeTex.needsUpdate = true;
   }
 
-  public update(dt: number, cafeOpen: boolean, gameHour: number): void {
+  public update(dt: number, cafeOpen: boolean, gameHour: number, playerLevel = 1): void {
     if (cafeOpen) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        this.spawnCustomer();
-        this.spawnTimer = this.getSpawnInterval(gameHour) * (0.82 + Math.random() * 0.36);
+        this.spawnCustomer(playerLevel);
+        this.spawnTimer = this.getSpawnInterval(gameHour) * (0.85 + Math.random() * 0.3);
       }
     }
 

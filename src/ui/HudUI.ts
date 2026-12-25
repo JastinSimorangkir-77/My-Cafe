@@ -6,7 +6,6 @@ const HELD_LABELS: Record<HeldItemType, string> = {
   none: '',
   cup_empty: 'Membawa: Gelas Kosong',
   cup_coffee: 'Membawa: Kopi Panas',
-  cup_dirty: 'Membawa: Gelas Kotor',
 };
 
 export interface HudCallbacks {
@@ -14,6 +13,7 @@ export interface HudCallbacks {
   onPauseClick: () => void;
   onCycleQuality: () => void;
   onSelectQuality: (preset: QualityPreset) => void;
+  onToggleHeadBob: () => void;
   onInteractClick: () => void;
 }
 
@@ -35,6 +35,7 @@ export class HudUI {
   private readonly pauseBtn = document.getElementById('btn-pause')!;
   private readonly qualityBtn = document.getElementById('btn-quality')!;
   private readonly qualityGroup = document.getElementById('menu-quality-group')!;
+  private readonly headBobBtn = document.getElementById('btn-headbob')!;
 
   private toastTimer = 0;
 
@@ -44,6 +45,7 @@ export class HudUI {
     this.playBtn.addEventListener('click', () => callbacks.onPlay());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
     this.qualityBtn.addEventListener('click', () => callbacks.onCycleQuality());
+    this.headBobBtn.addEventListener('click', () => callbacks.onToggleHeadBob());
     this.promptEl.addEventListener('click', () => callbacks.onInteractClick());
 
     this.qualityGroup.querySelectorAll('button').forEach((btn) => {
@@ -64,6 +66,12 @@ export class HudUI {
     this.qualityGroup.querySelectorAll('button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.quality === preset);
     });
+  }
+
+  public setHeadBob(enabled: boolean): void {
+    this.headBobBtn.classList.toggle('active', enabled);
+    this.headBobBtn.textContent = enabled ? 'Aktif' : 'Mati';
+    this.headBobBtn.setAttribute('aria-pressed', String(enabled));
   }
 
   public setMoney(amount: number): void {

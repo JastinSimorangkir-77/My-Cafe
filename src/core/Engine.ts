@@ -115,6 +115,13 @@ export class Engine {
     return { width: this.width, height: this.height };
   }
 
+  public getRenderStats(): { drawCalls: number; triangles: number } {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
+  }
+
   public render(): void {
     const profile = getQualityProfile(this.quality);
     if (profile.bloom && this.composer) {

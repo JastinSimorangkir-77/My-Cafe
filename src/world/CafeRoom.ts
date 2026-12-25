@@ -38,13 +38,20 @@ function createTableCupMesh(state: HeldItemType): THREE.Group {
   const body = new THREE.Mesh(
     new THREE.CylinderGeometry(0.042, 0.032, 0.095, 10),
     new THREE.MeshStandardMaterial({
-      color: state === 'cup_dirty' ? '#9B8977' : PALETTE.ceramic,
+      color: PALETTE.ceramic,
       roughness: 0.45,
     })
   );
   body.position.y = 0.048;
   body.castShadow = true;
   g.add(body);
+
+  const sleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.039, 0.035, 0.036, 10),
+    new THREE.MeshStandardMaterial({ color: PALETTE.terracotta, roughness: 0.78 })
+  );
+  sleeve.position.y = 0.045;
+  g.add(sleeve);
 
   if (state === 'cup_coffee') {
     const lid = new THREE.Mesh(
@@ -55,6 +62,12 @@ function createTableCupMesh(state: HeldItemType): THREE.Group {
     g.add(lid);
   }
   return g;
+}
+
+interface CupDropAnim {
+  mesh: THREE.Group;
+  targetY: number;
+  progress: number;
 }
 
 export function buildCafeRoom(): CafeRoomBuildResult {
@@ -134,6 +147,76 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     opacity: 0.7,
     depthWrite: false,
   });
+
+  const cupDropAnims: CupDropAnim[] = [];
+
+  const registerDropAnim = (mesh: THREE.Group, targetY: number) => {
+    mesh.position.y = targetY + 0.14;
+    mesh.scale.set(0.88, 1.12, 0.88);
+    cupDropAnims.push({ mesh, targetY, progress: 0 });
+  };
+
+  /** Membuat tatakan gelas (coaster) sebagai permukaan taruh yang jelas dan valid */
+  const createPlacementPad = (id: string, label: string, x: number, y: number, z: number) => {
+    const padGroup = new THREE.Group();
+    padGroup.position.set(x, y, z);
+    group.add(padGroup);
+
+    const coaster = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.115, 0.012, 12),
+      new THREE.MeshStandardMaterial({ color: PALETTE.sage, roughness: 0.85 })
+    );
+    coaster.position.y = 0.006;
+    coaster.receiveShadow = true;
+    padGroup.add(coaster);
+
+    let cupState: HeldItemType = 'none';
+    let cupMesh: THREE.Group | null = null;
+
+    const refresh = (animate = false) => {
+      if (cupMesh) {
+        padGroup.remove(cupMesh);
+        cupMesh = null;
+      }
+      if (cupState !== 'none') {
+        cupMesh = createTableCupMesh(cupState);
+        cupMesh.position.set(0, 0.012, 0);
+        padGroup.add(cupMesh);
+        if (animate) registerDropAnim(cupMesh, 0.012);
+      }
+    };
+
+    interactables.push({
+      id,
+      label,
+      object: padGroup,
+      getVerb: (holding) => {
+        if (cupState === 'none' && holding !== 'none') return 'Taruh';
+        if (cupState !== 'none' && holding === 'none') return 'Ambil';
+        return null;
+      },
+      interact: (ctx) => {
+        ctx.playHandAction();
+        ctx.triggerHaptic(16);
+        if (cupState === 'none' && ctx.holding !== 'none') {
+          cupState = ctx.holding;
+          ctx.setHolding('none');
+          refresh(true);
+          ctx.showToast(
+            cupState === 'cup_coffee'
+              ? `Kopi ditaruh di ${label}.`
+              : `Gelas kosong ditaruh di ${label}.`
+          );
+        } else if (cupState !== 'none' && ctx.holding === 'none') {
+          const picked = cupState;
+          cupState = 'none';
+          refresh(false);
+          ctx.setHolding(picked);
+          ctx.showToast(`Gelas diambil dari ${label}.`);
+        }
+      },
+    });
+  };
 
   const addContactShadow = (x: number, z: number, sx: number, sz: number) => {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), matAo);
@@ -523,7 +606,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     id: 'espresso-machine',
     label: 'Mesin Espresso',
     object: espressoGroup,
-    getVerb: (holding) => (holding === 'cup_empty' ? 'Seduh' : 'Sentuh'),
+    getVerb: () => 'Sentuh',
     interact: (ctx) => {
       const worldPos = new THREE.Vector3();
       espressoGroup.getWorldPosition(worldPos);
@@ -537,9 +620,9 @@ export function buildCafeRoom(): CafeRoomBuildResult {
 
       if (ctx.holding === 'cup_empty') {
         ctx.setHolding('cup_coffee');
-        ctx.showToast('Espresso hangat siap disajikan!');
+        ctx.showToast('Kopi hangat siap! Taruh di meja atau counter.');
       } else {
-        ctx.showToast('Ambil gelas kosong dulu untuk menyeduh.');
+        ctx.showToast('Ambil gelas kosong dulu di Rak Gelas.');
       }
     },
   });
@@ -598,7 +681,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
 
   interactables.push({
     id: 'cup-stack',
-    label: 'Tumpukan Gelas',
+    label: 'Rak Gelas',
     object: cupStackGroup,
     getVerb: (holding) => (holding === 'none' ? 'Ambil' : 'Taruh'),
     interact: (ctx) => {
@@ -606,10 +689,10 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       ctx.triggerHaptic(14);
       if (ctx.holding === 'none') {
         ctx.setHolding('cup_empty');
-        ctx.showToast('Mengambil gelas kosong.');
+        ctx.showToast('Mengambil gelas kosong dari rak.');
       } else {
         ctx.setHolding('none');
-        ctx.showToast('Gelas dikembalikan.');
+        ctx.showToast('Gelas dikembalikan ke rak.');
       }
     },
   });
@@ -636,18 +719,21 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     id: 'cash-register',
     label: 'Kasir',
     object: registerGroup,
-    getVerb: (holding) => (holding === 'cup_coffee' ? 'Sajikan' : 'Sentuh'),
+    getVerb: () => 'Sentuh',
     interact: (ctx) => {
       ctx.playHandAction();
       ctx.triggerHaptic(18);
       if (ctx.holding === 'cup_coffee') {
-        ctx.setHolding('none');
-        ctx.showToast('Pesanan siap! Alur kasir lengkap hadir di Fase 2.');
+        ctx.showToast('Kopi di tangan. Taruh di tatakan counter atau meja pelanggan.');
       } else {
         ctx.showToast('Kasir aktif. Modal awal $500 siap digunakan.');
       }
     },
   });
+
+  // Tatakan gelas valid di counter & meja belakang
+  createPlacementPad('counter-pad-1', 'Tatakan Counter', 0.62, counterH, counterZ + 0.14);
+  createPlacementPad('backbar-pad-1', 'Meja Belakang', 0.2, backBarH + 0.06, backBarZ + 0.1);
 
   // 5) Pastry Display Case
   const displayGroup = new THREE.Group();
@@ -695,7 +781,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     id: 'sink',
     label: 'Wastafel',
     object: sinkGroup,
-    getVerb: () => 'Bersihkan',
+    getVerb: () => 'Sentuh',
     interact: (ctx) => {
       const wp = new THREE.Vector3();
       sinkGroup.getWorldPosition(wp);
@@ -703,12 +789,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       ctx.emitSteam(wp, 10, 0.7);
       ctx.playHandAction();
       ctx.triggerHaptic(22);
-      if (ctx.holding === 'cup_dirty') {
-        ctx.setHolding('cup_empty');
-        ctx.showToast('Gelas bersih dan siap dipakai lagi!');
-      } else {
-        ctx.showToast('Wastafel dibilas bersih.');
-      }
+      ctx.showToast('Keran wastafel dinyalakan sebentar.');
     },
   });
 
@@ -772,7 +853,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
     let cupState: HeldItemType = 'none';
     let cupMesh: THREE.Group | null = null;
 
-    const refreshCup = () => {
+    const refreshCup = (animate = false) => {
       if (cupMesh) {
         tableGroup.remove(cupMesh);
         cupMesh = null;
@@ -781,6 +862,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
         cupMesh = createTableCupMesh(cupState);
         cupMesh.position.set(-0.08, 0.775, 0.08);
         tableGroup.add(cupMesh);
+        if (animate) registerDropAnim(cupMesh, 0.775);
       }
     };
 
@@ -796,8 +878,7 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       label: id === 'table-1' ? 'Meja 1' : 'Meja 2',
       object: tableGroup,
       getVerb: (holding) => {
-        if (cupState === 'cup_dirty' && holding === 'none') return 'Bersihkan';
-        if (cupState === 'none' && holding !== 'none') return holding === 'cup_coffee' ? 'Sajikan' : 'Taruh';
+        if (cupState === 'none' && holding !== 'none') return 'Taruh';
         if (cupState !== 'none' && holding === 'none') return 'Ambil';
         return 'Sentuh';
       },
@@ -807,20 +888,20 @@ export function buildCafeRoom(): CafeRoomBuildResult {
         if (cupState === 'none' && ctx.holding !== 'none') {
           cupState = ctx.holding;
           ctx.setHolding('none');
-          refreshCup();
+          refreshCup(true);
           ctx.showToast(
             cupState === 'cup_coffee'
-              ? 'Kopi disajikan di meja.'
-              : 'Gelas diletakkan di meja.'
+              ? `Kopi ditaruh di ${id === 'table-1' ? 'Meja 1' : 'Meja 2'}.`
+              : `Gelas kosong ditaruh di ${id === 'table-1' ? 'Meja 1' : 'Meja 2'}.`
           );
         } else if (cupState !== 'none' && ctx.holding === 'none') {
           const picked = cupState;
           cupState = 'none';
-          refreshCup();
+          refreshCup(false);
           ctx.setHolding(picked);
-          ctx.showToast(picked === 'cup_dirty' ? 'Gelas kotor diambil, cuci di wastafel.' : 'Gelas diambil.');
+          ctx.showToast(`Gelas diambil dari ${id === 'table-1' ? 'Meja 1' : 'Meja 2'}.`);
         } else {
-          ctx.showToast(`${id === 'table-1' ? 'Meja 1' : 'Meja 2'} rapi dan siap untuk pelanggan.`);
+          ctx.showToast(`${id === 'table-1' ? 'Meja 1' : 'Meja 2'} rapi dan siap digunakan.`);
         }
       },
     });
@@ -958,6 +1039,22 @@ export function buildCafeRoom(): CafeRoomBuildResult {
       grinderGroup.rotation.y = Math.sin(grinderSpin * 28) * 0.04;
     } else {
       grinderGroup.rotation.y = 0;
+    }
+
+    // Animasi easing saat gelas ditaruh di permukaan
+    for (let i = cupDropAnims.length - 1; i >= 0; i--) {
+      const anim = cupDropAnims[i];
+      anim.progress = Math.min(1, anim.progress + dt * 4.2);
+      const e = easeOutBack(anim.progress);
+      anim.mesh.position.y = THREE.MathUtils.lerp(anim.targetY + 0.14, anim.targetY, e);
+      const sxz = THREE.MathUtils.lerp(0.88, 1.0, e);
+      const sy = THREE.MathUtils.lerp(1.12, 1.0, e);
+      anim.mesh.scale.set(sxz, sy, sxz);
+      if (anim.progress >= 1) {
+        anim.mesh.position.y = anim.targetY;
+        anim.mesh.scale.set(1, 1, 1);
+        cupDropAnims.splice(i, 1);
+      }
     }
 
     // Dynamic lighting curve: pagi keemasan (8-10), siang netral (11-16), sore-malam hangat (17-22)

@@ -4,16 +4,18 @@ import type { HeldItemType } from '../interaction/Interactable';
 
 /**
  * Tangan first-person low-poly bergaya barista dengan animasi idle breathing,
- * ayunan langkah, anticipation, dan follow-through saat berinteraksi.
+ * ayunan langkah, anticipation, action, dan follow-through saat mengambil/menggiling/menyeduh.
  */
 export class FirstPersonHands {
   public readonly group = new THREE.Group();
 
   private readonly leftHand = new THREE.Group();
   private readonly rightHand = new THREE.Group();
-  private readonly heldCupEmpty: THREE.Group;
-  private readonly heldCupCoffee: THREE.Group;
-  private readonly heldCupDirty: THREE.Group;
+
+  private readonly cupGroup = new THREE.Group();
+  private readonly cupBody: THREE.Mesh;
+  private readonly cupSleeve: THREE.Mesh;
+  private readonly cupLiquid: THREE.Mesh;
 
   private bobTime = 0;
   private actionTimer = 0;
@@ -50,51 +52,67 @@ export class FirstPersonHands {
     this.rightHand.rotation.set(0.18, -0.22, -0.08);
     this.group.add(this.rightHand);
 
-    this.heldCupEmpty = this.makeCup('cup_empty');
-    this.heldCupCoffee = this.makeCup('cup_coffee');
-    this.heldCupDirty = this.makeCup('cup_dirty');
-
-    [this.heldCupEmpty, this.heldCupCoffee, this.heldCupDirty].forEach((cup) => {
-      cup.position.set(-0.02, 0.06, -0.07);
-      cup.visible = false;
-      this.rightHand.add(cup);
-    });
-  }
-
-  private makeCup(type: HeldItemType): THREE.Group {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.042, 0.032, 0.095, 10),
-      new THREE.MeshStandardMaterial({
-        color: type === 'cup_dirty' ? '#9B8977' : PALETTE.ceramic,
-        roughness: 0.42,
-      })
+    this.cupBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.032, 0.098, 10),
+      new THREE.MeshStandardMaterial({ color: PALETTE.ceramic, roughness: 0.42 })
     );
-    g.add(body);
+    this.cupGroup.add(this.cupBody);
 
-    const sleeve = new THREE.Mesh(
+    this.cupSleeve = new THREE.Mesh(
       new THREE.CylinderGeometry(0.039, 0.035, 0.038, 10),
       new THREE.MeshStandardMaterial({ color: PALETTE.terracotta, roughness: 0.78 })
     );
-    sleeve.position.y = -0.005;
-    g.add(sleeve);
+    this.cupSleeve.position.y = -0.006;
+    this.cupGroup.add(this.cupSleeve);
 
-    if (type === 'cup_coffee') {
-      const coffee = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.038, 0.038, 0.01, 10),
-        new THREE.MeshStandardMaterial({ color: PALETTE.espresso, roughness: 0.18 })
-      );
-      coffee.position.y = 0.044;
-      g.add(coffee);
-    }
-    return g;
+    this.cupLiquid = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.037, 0.037, 0.012, 10),
+      new THREE.MeshStandardMaterial({ color: PALETTE.espresso, roughness: 0.22 })
+    );
+    this.cupLiquid.position.y = 0.044;
+    this.cupGroup.add(this.cupLiquid);
+
+    this.cupGroup.position.set(-0.02, 0.06, -0.07);
+    this.cupGroup.visible = false;
+    this.rightHand.add(this.cupGroup);
   }
 
   public setHolding(item: HeldItemType): void {
     this.currentHolding = item;
-    this.heldCupEmpty.visible = item === 'cup_empty';
-    this.heldCupCoffee.visible = item === 'cup_coffee';
-    this.heldCupDirty.visible = item === 'cup_dirty';
+    if (item === 'none') {
+      this.cupGroup.visible = false;
+      return;
+    }
+
+    this.cupGroup.visible = true;
+    const isTakeaway = item.startsWith('cup_takeaway_');
+    const bodyMat = this.cupBody.material as THREE.MeshStandardMaterial;
+    const sleeveMat = this.cupSleeve.material as THREE.MeshStandardMaterial;
+    const liqMat = this.cupLiquid.material as THREE.MeshStandardMaterial;
+
+    bodyMat.color.set(item === 'cup_dirty' ? '#9C8B7A' : isTakeaway ? '#EDE4D7' : '#F8F2EA');
+    this.cupSleeve.visible = isTakeaway;
+    sleeveMat.color.set(PALETTE.terracotta);
+
+    if (item.endsWith('_empty')) {
+      this.cupLiquid.visible = false;
+    } else if (item.endsWith('_ground')) {
+      this.cupLiquid.visible = true;
+      liqMat.color.set('#3E2618');
+      this.cupLiquid.position.y = 0.012;
+    } else if (item.endsWith('_espresso')) {
+      this.cupLiquid.visible = true;
+      liqMat.color.set(PALETTE.crema);
+      this.cupLiquid.position.y = 0.032;
+    } else if (item.endsWith('_americano')) {
+      this.cupLiquid.visible = true;
+      liqMat.color.set(PALETTE.espresso);
+      this.cupLiquid.position.y = 0.045;
+    } else if (item === 'cup_dirty') {
+      this.cupLiquid.visible = true;
+      liqMat.color.set('#5C4332');
+      this.cupLiquid.position.y = 0.008;
+    }
   }
 
   public triggerAction(): void {
@@ -109,7 +127,6 @@ export class FirstPersonHands {
     const breathY = Math.sin(this.bobTime) * bobAmp;
     const swayX = Math.cos(this.bobTime * 0.5) * bobAmp * 0.75;
 
-    // Animasi anticipation -> reach -> follow-through
     let reachZ = 0;
     let reachY = 0;
     let reachPitch = 0;
@@ -119,13 +136,13 @@ export class FirstPersonHands {
       const p = 1 - this.actionTimer / this.actionDuration;
       if (p < 0.28) {
         const a = p / 0.28;
-        reachZ = a * 0.055; // anticipation tarik mundur
+        reachZ = a * 0.055;
         reachY = -a * 0.02;
         reachPitch = a * 0.18;
       } else if (p < 0.62) {
         const b = (p - 0.28) / 0.34;
         const ease = 1 - Math.pow(1 - b, 3);
-        reachZ = THREE.MathUtils.lerp(0.055, -0.14, ease); // dorong ke depan
+        reachZ = THREE.MathUtils.lerp(0.055, -0.14, ease);
         reachY = THREE.MathUtils.lerp(-0.02, 0.06, ease);
         reachPitch = THREE.MathUtils.lerp(0.18, -0.22, ease);
       } else {

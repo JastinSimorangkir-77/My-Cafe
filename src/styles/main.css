@@ -514,6 +514,31 @@ body,
   color: var(--cream);
 }
 
+.menu-toggle-row {
+  margin-top: 10px;
+}
+
+.toggle-btn {
+  cursor: pointer;
+  background: var(--cream-dim);
+  color: var(--coffee-dark);
+  border: 2px solid var(--coffee-dark);
+  border-radius: 10px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 800;
+  transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.12s ease;
+}
+
+.toggle-btn.active {
+  background: var(--sage);
+  color: var(--cream);
+}
+
+.toggle-btn:active {
+  transform: scale(0.93);
+}
+
 /* ==================== PORTRAIT GUARD ==================== */
 .rotate-overlay {
   display: none;

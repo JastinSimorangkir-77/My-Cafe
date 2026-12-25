@@ -6,6 +6,7 @@ import {
   type QualityPreset,
 } from './config/balance';
 import { Engine } from './core/Engine';
+import { EventBus } from './core/EventBus';
 import {
   getDefaultQualityPreset,
   getQualityProfile,
@@ -13,6 +14,7 @@ import {
   triggerHaptic,
 } from './core/GraphicsSettings';
 import { ParticleSystem } from './effects/ParticleSystem';
+import { InputManager } from './input/InputManager';
 import type { HeldItemType, InteractContext } from './interaction/Interactable';
 import { InteractionSystem } from './interaction/InteractionSystem';
 import { FirstPersonHands } from './player/FirstPersonHands';
@@ -26,11 +28,13 @@ const QUALITY_ORDER: QualityPreset[] = ['low', 'medium', 'high'];
 class MyCafeApp {
   private readonly canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   private readonly isMobile = isMobileLike();
+  private readonly events = new EventBus();
   private readonly engine: Engine;
   private readonly cafeRoom: ReturnType<typeof buildCafeRoom>;
   private readonly particles: ParticleSystem;
   private readonly hands: FirstPersonHands;
   private readonly interactions: InteractionSystem;
+  private readonly input: InputManager;
   private readonly player: PlayerController;
   private readonly hud: HudUI;
   private readonly mobileControls: MobileControls;
@@ -41,7 +45,7 @@ class MyCafeApp {
   private lastTimestamp = 0;
   private rafId = 0;
 
-  // State dasar Fase 1
+  // State dasar Fase 1 (akan terhubung ke SaveSchemaV1 di Fase 3)
   private money: number = ECONOMY_CONFIG.startingMoney;
   private level: number = ECONOMY_CONFIG.startingLevel;
   private xp = 0;
@@ -72,8 +76,13 @@ class MyCafeApp {
       this.interactions.register(item);
     }
 
-    // Kontrol pemain
-    this.player = new PlayerController(this.engine.camera, () => this.performInteract());
+    // Kontrol pemain & manajer input terpadu
+    this.player = new PlayerController(this.engine.camera);
+    this.input = new InputManager({
+      onMouseLook: (dx, dy) => this.player.applyMouseLook(dx, dy),
+      onInteract: () => this.performInteract(),
+      onPause: () => this.pauseToMenu(),
+    });
 
     // HUD & Menu
     this.hud = new HudUI(
@@ -82,11 +91,13 @@ class MyCafeApp {
         onPauseClick: () => this.pauseToMenu(),
         onCycleQuality: () => this.cycleQuality(),
         onSelectQuality: (preset) => this.setQuality(preset),
+        onToggleHeadBob: () => this.toggleHeadBob(),
         onInteractClick: () => this.performInteract(),
       },
       this.isMobile
     );
     this.hud.setQuality(initialQuality);
+    this.hud.setHeadBob(this.player.headBobEnabled);
     this.hud.setMoney(this.money);
     this.hud.setLevel(this.level, this.xp / xpForNextLevel(this.level));
     this.hud.setClock(this.gameHour);
@@ -96,12 +107,16 @@ class MyCafeApp {
 
     // Kontrol sentuh HP
     this.mobileControls = new MobileControls({
-      onMove: (x, z) => this.player.setTouchMove(x, z),
-      onLook: (x, y) => this.player.setTouchLook(x, y),
-      onSprint: (active) => this.player.setTouchSprint(active),
+      onMove: (x, z) => this.input.setTouchMove(x, z),
+      onLook: (x, y) => this.input.setTouchLook(x, y),
+      onSprint: (active) => this.input.setTouchSprint(active),
       onInteract: () => this.performInteract(),
     });
     this.mobileControls.setVisible(false);
+
+    this.events.on('app:toast', ({ message }) => {
+      this.hud.showToast(message);
+    });
 
     this.bindGlobalEvents();
     this.startLoop();
@@ -114,27 +129,22 @@ class MyCafeApp {
       this.isTabHidden = document.hidden;
       if (this.isTabHidden && this.isPlaying) {
         this.player.setActive(false);
+        this.input.setActive(false);
       } else if (!this.isTabHidden && this.isPlaying) {
         this.lastTimestamp = performance.now();
         this.player.setActive(true);
+        this.input.setActive(true);
       }
     });
 
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
-      this.player.setPointerLocked(locked);
+      this.input.setPointerLocked(locked);
       if (!this.isMobile && !locked && this.isPlaying) {
         this.pauseToMenu();
       }
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && this.isPlaying) {
-        this.pauseToMenu();
-      }
-    });
-
-    // Klik canvas saat desktop bermain untuk kembali mengunci pointer
     this.canvas.addEventListener('click', () => {
       if (this.isPlaying && !this.isMobile && document.pointerLockElement !== this.canvas) {
         this.requestDesktopPointerLock();
@@ -148,7 +158,7 @@ class MyCafeApp {
       try {
         this.canvas.requestPointerLock();
       } catch {
-        // Beberapa browser/webview menolak pointer lock tanpa gesture
+        // Abaikan jika browser menolak pointer lock
       }
     }
   }
@@ -159,18 +169,22 @@ class MyCafeApp {
     this.lastTimestamp = performance.now();
     this.hud.setMenuVisible(false, true);
     this.player.setActive(true);
+    this.input.setActive(true);
     this.mobileControls.setVisible(this.isMobile);
 
     if (!this.isMobile) {
       this.requestDesktopPointerLock();
     } else {
-      this.hud.showToast('Gunakan stick kiri untuk jalan & kanan untuk melihat.');
+      this.events.emit('app:toast', {
+        message: 'Stick kiri untuk jalan, stick kanan untuk melihat.',
+      });
     }
   }
 
   private pauseToMenu(): void {
     this.isPlaying = false;
     this.player.setActive(false);
+    this.input.setActive(false);
     this.mobileControls.setVisible(false);
     this.interactions.clear();
     this.hud.setInteractionTarget(null);
@@ -185,13 +199,28 @@ class MyCafeApp {
   private setQuality(preset: QualityPreset): void {
     this.engine.applyQuality(preset);
     this.hud.setQuality(preset);
-    this.hud.showToast(`Kualitas grafis: ${getQualityProfile(preset).label}`);
+    this.events.emit('settings:changed', { key: 'quality', value: preset });
+    this.events.emit('app:toast', {
+      message: `Kualitas grafis: ${getQualityProfile(preset).label}`,
+    });
   }
 
   private cycleQuality(): void {
     const idx = QUALITY_ORDER.indexOf(this.engine.quality);
     const next = QUALITY_ORDER[(idx + 1) % QUALITY_ORDER.length];
     this.setQuality(next);
+  }
+
+  private toggleHeadBob(): void {
+    this.player.headBobEnabled = !this.player.headBobEnabled;
+    this.hud.setHeadBob(this.player.headBobEnabled);
+    this.events.emit('settings:changed', {
+      key: 'headBob',
+      value: this.player.headBobEnabled,
+    });
+    this.events.emit('app:toast', {
+      message: this.player.headBobEnabled ? 'Head bob diaktifkan.' : 'Head bob dimatikan.',
+    });
   }
 
   private createInteractContext(): InteractContext {
@@ -201,8 +230,9 @@ class MyCafeApp {
         this.holding = item;
         this.hands.setHolding(item);
         this.hud.setHolding(item);
+        this.events.emit('player:holdingChanged', { item });
       },
-      showToast: (msg) => this.hud.showToast(msg),
+      showToast: (msg) => this.events.emit('app:toast', { message: msg }),
       emitSteam: (pos, count = 12, scale = 1.0) => {
         const mult = getQualityProfile(this.engine.quality).particleMultiplier;
         const scaledCount = Math.max(2, Math.round(count * mult));
@@ -217,7 +247,15 @@ class MyCafeApp {
 
   private performInteract(): void {
     if (!this.isPlaying) return;
-    this.interactions.tryInteract(this.createInteractContext());
+    const current = this.interactions.getCurrentTarget();
+    const ok = this.interactions.tryInteract(this.createInteractContext());
+    if (ok && current) {
+      this.events.emit('interaction:performed', {
+        id: current.interactable.id,
+        label: current.interactable.label,
+        verb: current.verb,
+      });
+    }
   }
 
   private startLoop(): void {
@@ -232,21 +270,20 @@ class MyCafeApp {
       const dt = Math.min(rawDt, 0.05);
 
       if (this.isPlaying) {
-        // Putar jam cafe perlahan untuk memperlihatkan pencahayaan dinamis
         this.gameHour += (TIME_CONFIG.gameMinutesPerSecond * dt) / 60;
         if (this.gameHour >= TIME_CONFIG.dayEndHour) {
           this.gameHour = TIME_CONFIG.startHour;
         }
         this.hud.setClock(this.gameHour);
 
-        const moveState = this.player.update(dt, this.cafeRoom.colliders);
+        const moveInput = this.input.sampleMovement();
+        const moveState = this.player.update(dt, moveInput, this.cafeRoom.colliders);
         this.hands.update(dt, moveState.speedRatio, moveState.sprinting);
 
         const target = this.interactions.update(this.engine.camera, this.holding, dt);
         this.hud.setInteractionTarget(target);
         this.mobileControls.setInteractionTarget(target);
       } else {
-        // Gerakan kamera bernapas halus saat menu tampil agar cafe terasa hidup
         const t = now * 0.00035;
         this.engine.camera.position.set(Math.sin(t) * 0.9, 1.82, 2.75 + Math.cos(t * 0.7) * 0.25);
         this.engine.camera.lookAt(0, 1.32, -1.6);
@@ -264,7 +301,8 @@ class MyCafeApp {
 
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
-    this.player.dispose();
+    this.input.dispose();
+    this.events.clear();
     this.engine.dispose();
   }
 }

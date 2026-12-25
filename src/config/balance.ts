@@ -1,6 +1,6 @@
 /**
- * Konfigurasi terpusat untuk balancing, palet visual, kontrol, dan preset grafis My Cafe.
- * Semua angka gameplay dan tampilan diatur di sini agar mudah disetel di fase berikutnya.
+ * Konfigurasi terpusat untuk balancing, palet visual, kontrol, resep, stok,
+ * spawn pelanggan, dan preset grafis My Cafe.
  */
 
 export type QualityPreset = 'low' | 'medium' | 'high';
@@ -16,6 +16,7 @@ export const PALETTE = {
   brass: '#CFA052',
   ceramic: '#EFE6DA',
   espresso: '#2A1811',
+  crema: '#B97E49',
   glassTint: '#D8E3DF',
   warmBulb: '#FFD7A3',
   streetDark: '#3A302B',
@@ -30,10 +31,58 @@ export const ECONOMY_CONFIG = {
   xpFormulaBase: 100,
   xpFormulaExponent: 1.5,
   levelUpBonusPerLevel: 100,
+  dailyRent: 35,
   emergencyLoanAmount: 150,
+  loanRepayRate: 0.25, // 25% dari tiap pembayaran dialokasikan mencicil pinjaman
   driveThruUnlockCost: 2500,
   driveThruUnlockLevel: 8,
 } as const;
+
+export const STOCK_CONFIG = {
+  initial: {
+    beans: 18,
+    water: 18,
+    cupTakeaway: 14,
+    cupCeramic: 8,
+  },
+  restockPacks: {
+    beans: { label: 'Biji Kopi (+12)', amount: 12, price: 24 },
+    water: { label: 'Air Panas (+12)', amount: 12, price: 10 },
+    cupTakeaway: { label: 'Gelas Takeaway (+10)', amount: 10, price: 14 },
+    cupCeramic: { label: 'Gelas Keramik (+4)', amount: 4, price: 22 },
+  },
+} as const;
+
+export type DrinkId = 'espresso' | 'americano';
+
+export const RECIPES: Record<
+  DrinkId,
+  {
+    name: string;
+    price: number;
+    beans: number;
+    water: number;
+    needsHotWater: boolean;
+    xp: number;
+  }
+> = {
+  espresso: {
+    name: 'Espresso',
+    price: 4,
+    beans: 1,
+    water: 0,
+    needsHotWater: false,
+    xp: 14,
+  },
+  americano: {
+    name: 'Americano',
+    price: 5,
+    beans: 1,
+    water: 1,
+    needsHotWater: true,
+    xp: 18,
+  },
+};
 
 export const MENU_CONFIG = {
   espresso: { name: 'Espresso', price: 4, unlockLevel: 1, cost: 1 },
@@ -43,6 +92,41 @@ export const MENU_CONFIG = {
   esKopiSusu: { name: 'Es Kopi Susu', price: 6, unlockLevel: 4, cost: 1.8 },
   croissant: { name: 'Croissant', price: 5, unlockLevel: 5, cost: 1.5 },
   cake: { name: 'Cake', price: 8, unlockLevel: 6, cost: 2.5 },
+} as const;
+
+export const BREW_TIMING = {
+  durationSec: 3.4,
+  perfectStart: 0.42,
+  perfectEnd: 0.72,
+  qualityMultiplier: {
+    under: 0.85,
+    perfect: 1.15,
+    over: 0.8,
+  },
+  tipBonus: {
+    under: 0,
+    perfect: 2.5,
+    over: 0,
+  },
+} as const;
+
+export const CUSTOMER_CONFIG = {
+  maxActiveCustomers: 6,
+  takeawayChance: 0.5,
+  patienceOrderSec: 38,
+  patienceWaitDrinkSec: 52,
+  drinkDurationSec: 9.0,
+  baseSpawnIntervalSec: 11.5,
+  rushSpawnIntervalSec: 6.2,
+  morningRushStart: 8.5,
+  morningRushEnd: 10.5,
+  afternoonRushStart: 16.0,
+  afternoonRushEnd: 18.5,
+  walkSpeedMin: 1.35,
+  walkSpeedMax: 1.85,
+  ratingLossWalkout: 0.25,
+  ratingGainPerfect: 0.08,
+  ratingGainOk: 0.02,
 } as const;
 
 export const STAFF_CONFIG = {
@@ -73,7 +157,7 @@ export const PLAYER_CONFIG = {
   headBobAmpWalk: 0.032,
   headBobAmpSprint: 0.052,
   cameraSwayRoll: 0.022,
-  interactDistance: 2.0,
+  interactDistance: 2.1,
 } as const;
 
 export interface QualityProfile {
@@ -100,7 +184,7 @@ export const QUALITY_PROFILES: Record<QualityPreset, QualityProfile> = {
     bloomThreshold: 1,
     maxPixelRatioDesktop: 1.0,
     maxPixelRatioMobile: 1.0,
-    particleMultiplier: 0.45,
+    particleMultiplier: 0.4,
   },
   medium: {
     label: 'Sedang',
@@ -130,9 +214,9 @@ export const QUALITY_PROFILES: Record<QualityPreset, QualityProfile> = {
 
 export const TIME_CONFIG = {
   startHour: 8.0,
-  dayEndHour: 22.0,
-  /** Detik nyata per menit dalam game (fase 1 lambat & nyaman untuk eksplorasi) */
-  gameMinutesPerSecond: 1.2,
+  dayEndHour: 21.0,
+  /** 1 detik nyata = 1.6 menit game (1 hari penuh sekitar 8 menit santai) */
+  gameMinutesPerSecond: 1.6,
 } as const;
 
 export function xpForNextLevel(level: number): number {

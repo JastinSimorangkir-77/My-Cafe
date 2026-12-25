@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#2B1D16" />
+    <title>My Cafe</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Minimal HUD -->
+      <div id="hud" class="hud" aria-hidden="true">
+        <div class="hud-top">
+          <div class="hud-cluster">
+            <div class="hud-pill hud-money" id="hud-money">$500</div>
+            <div class="hud-pill hud-level">
+              <span id="hud-level-text">Lv 1</span>
+              <div class="xp-bar"><div class="xp-bar-fill" id="hud-xp-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="hud-cluster hud-center-info">
+            <div class="hud-pill hud-clock" id="hud-clock">08:00</div>
+            <div class="hud-pill hud-rating" id="hud-rating">★ 5.0</div>
+          </div>
+
+          <div class="hud-cluster hud-actions">
+            <button
+              type="button"
+              id="btn-quality"
+              class="hud-btn"
+              title="Ubah kualitas grafis"
+            >
+              Sedang
+            </button>
+            <button
+              type="button"
+              id="btn-pause"
+              class="hud-btn"
+              title="Menu (Esc)"
+            >
+              Menu
+            </button>
+          </div>
+        </div>
+
+        <div id="hud-holding" class="hud-holding hidden"></div>
+
+        <!-- Subtle center reticle & contextual interaction prompt -->
+        <div class="reticle-wrap">
+          <div id="reticle" class="reticle"></div>
+          <button
+            type="button"
+            id="interact-prompt"
+            class="interact-prompt hidden"
+          >
+            <span class="interact-key" id="interact-key">E</span>
+            <span class="interact-action" id="interact-action">Sentuh</span>
+            <span class="interact-name" id="interact-name">Objek</span>
+          </button>
+        </div>
+
+        <!-- Toast feedback -->
+        <div id="toast" class="toast hidden"></div>
+      </div>
+
+      <!-- Mobile Dual-Stick Controls -->
+      <div id="mobile-controls" class="mobile-controls hidden">
+        <div class="stick-zone stick-zone-left" id="stick-left-zone">
+          <div class="stick-base" id="stick-left-base">
+            <div class="stick-thumb" id="stick-left-thumb"></div>
+          </div>
+        </div>
+        <div class="stick-zone stick-zone-right" id="stick-right-zone">
+          <div class="stick-base stick-base-look" id="stick-right-base">
+            <div class="stick-thumb" id="stick-right-thumb"></div>
+          </div>
+        </div>
+        <button
+          type="button"
+          id="mobile-interact-btn"
+          class="mobile-interact-btn hidden"
+        >
+          Sentuh
+        </button>
+        <button
+          type="button"
+          id="mobile-sprint-btn"
+          class="mobile-sprint-btn"
+        >
+          Lari
+        </button>
+      </div>
+
+      <!-- Desktop Start / Pause Overlay -->
+      <div id="overlay-menu" class="overlay-menu">
+        <div class="menu-card">
+          <div class="menu-badge">FASE 1 • PROTOTIPE</div>
+          <h1 class="menu-title">My Cafe</h1>
+          <p class="menu-subtitle">
+            Bangun kembali dari nol. Seduh hangat, ruang tenang, kendali halus.
+          </p>
+          <div class="menu-buttons">
+            <button type="button" id="btn-play" class="btn-primary">
+              Mulai Main
+            </button>
+          </div>
+          <div class="menu-hints">
+            <span><strong>WASD</strong> Jalan</span>
+            <span><strong>Mouse</strong> Lihat</span>
+            <span><strong>Shift</strong> Lari</span>
+            <span><strong>E</strong> Interaksi</span>
+            <span><strong>Esc</strong> Menu</span>
+          </div>
+          <div class="menu-quality-row">
+            <span>Kualitas Grafis:</span>
+            <div class="segmented" id="menu-quality-group">
+              <button type="button" data-quality="low">Rendah</button>
+              <button type="button" data-quality="medium" class="active">Sedang</button>
+              <button type="button" data-quality="high">Tinggi</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Portrait Orientation Guard Overlay -->
+      <div id="rotate-overlay" class="rotate-overlay" aria-live="polite">
+        <div class="rotate-card">
+          <div class="rotate-icon" aria-hidden="true"></div>
+          <h2>Putar perangkat</h2>
+          <p>Gunakan mode lanskap untuk bermain My Cafe dengan nyaman.</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

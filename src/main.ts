@@ -235,6 +235,7 @@ class MyCafeApp {
     }
 
     this.player = new PlayerController(this.engine.camera);
+    this.player.onFootstep = (sprinting) => this.audio.playFootstep(sprinting);
     this.input = new InputManager({
       onMouseLook: (dx, dy) => this.player.applyMouseLook(dx, dy),
       onInteract: () => this.performInteract(),
@@ -1874,7 +1875,8 @@ class MyCafeApp {
         }
 
         const moveInput = this.input.sampleMovement();
-        const moveState = this.player.update(dt, moveInput, this.cafeRoom.colliders);
+        const combinedColliders = this.cafeRoom.colliders.concat(this.city.getVehicleColliders());
+        const moveState = this.player.update(dt, moveInput, combinedColliders);
         this.hands.update(dt, moveState.speedRatio, moveState.sprinting);
         this.audio.updateListener(this.engine.camera);
 

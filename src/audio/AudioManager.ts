@@ -339,6 +339,22 @@ export class AudioManager {
     osc.stop(now + 0.06);
   }
 
+  public playFootstep(sprinting = false): void {
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(sprinting ? 145 : 118, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.055);
+    g.gain.setValueAtTime(sprinting ? 0.055 : 0.036, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
   public playDoorBell(pos?: THREE.Vector3): void {
     if (!this.ctx || this.settings.muted) return;
     const dest = this.createSfxPanner(pos);

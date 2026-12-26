@@ -39,6 +39,7 @@ export interface RoomStationHooks {
   onTableInteract: (tableId: string, ctx: InteractContext, pos: THREE.Vector3) => void;
   onSinkInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
   onTrashInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
+  onOvenInteract: (ctx: InteractContext, pos: THREE.Vector3) => void;
   getTableCupState: (tableId: string) => 'none' | 'drinking' | 'dirty';
   canServeTable: (tableId: string, holding: HeldItemType) => boolean;
   canServePickup: (holding: HeldItemType) => boolean;
@@ -56,11 +57,24 @@ export interface CafeRoomBuildResult {
     grinder: THREE.Vector3;
     espresso: THREE.Vector3;
     register: THREE.Vector3;
+    oven: THREE.Vector3;
   };
   update: (dt: number, gameHour: number, isLowQuality: boolean) => void;
   setDoorColliderActive: (active: boolean) => void;
   setTableVisualCup: (tableId: string, mode: 'none' | 'coffee' | 'dirty') => void;
   pulseDoorOpenForNpc: () => void;
+  setOvenDoorOpen: (open: boolean) => void;
+  updateOvenVisuals: (tempRatio: number, occupied: boolean[]) => void;
+  addPlacedDecor: (
+    uid: string,
+    mesh: THREE.Group,
+    x: number,
+    z: number,
+    rotY: number,
+    sizeX: number,
+    sizeZ: number,
+    isTable: boolean
+  ) => void;
 }
 
 function easeOutBack(t: number): number {
@@ -697,6 +711,76 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     interact: (ctx) => hooks.onTakeCroissant(ctx),
   });
 
+  // 6c) Oven Penghangat 3 Slot (Simpan minuman salah/cadangan)
+  const ovenGroup = new THREE.Group();
+  ovenGroup.position.set(1.75, backBarH + 0.06, backBarZ + 0.04);
+  group.add(ovenGroup);
+
+  const ovenBox = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.46, 0.44), matCoffeeDark);
+  ovenBox.position.y = 0.23;
+  ovenBox.castShadow = true;
+  ovenGroup.add(ovenBox);
+
+  const ovenGlowMat = new THREE.MeshStandardMaterial({
+    color: '#FFCE8F',
+    emissive: '#FF9E42',
+    emissiveIntensity: 0.75,
+    roughness: 0.4,
+  });
+  const ovenInterior = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.28, 0.34), ovenGlowMat);
+  ovenInterior.position.set(0, 0.2, 0.04);
+  ovenGroup.add(ovenInterior);
+
+  // Indikator suhu diegetik di bagian atas oven
+  const ovenTempBarBg = new THREE.Mesh(
+    new THREE.BoxGeometry(0.68, 0.036, 0.02),
+    new THREE.MeshBasicMaterial({ color: '#1B1310' })
+  );
+  ovenTempBarBg.position.set(0, 0.41, 0.225);
+  ovenGroup.add(ovenTempBarBg);
+
+  const ovenTempBarFillMat = new THREE.MeshBasicMaterial({ color: '#7A8B6F' });
+  const ovenTempBarFill = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.022, 0.024), ovenTempBarFillMat);
+  ovenTempBarFill.position.set(0, 0.41, 0.23);
+  ovenGroup.add(ovenTempBarFill);
+
+  // Pintu kaca oven dengan spring easing
+  const ovenDoorPivot = new THREE.Group();
+  ovenDoorPivot.position.set(0, 0.05, 0.22);
+  ovenGroup.add(ovenDoorPivot);
+
+  const ovenDoorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.28, 0.025), matGlass);
+  ovenDoorMesh.position.set(0, 0.14, 0);
+  ovenDoorPivot.add(ovenDoorMesh);
+
+  const ovenHandle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.024, 0.035), matBrass);
+  ovenHandle.position.set(0, 0.25, 0.03);
+  ovenDoorPivot.add(ovenHandle);
+
+  // 3 slot gelas di dalam oven
+  const ovenCupMeshes: THREE.Group[] = [];
+  for (let i = 0; i < 3; i++) {
+    const cm = createTableCupMesh(false);
+    cm.position.set(-0.24 + i * 0.24, 0.08, 0.05);
+    cm.scale.setScalar(0.86);
+    cm.visible = false;
+    ovenGroup.add(cm);
+    ovenCupMeshes.push(cm);
+  }
+
+  let ovenDoorTarget = 0;
+  let ovenDoorAngle = 0;
+  let ovenDoorVel = 0;
+  const ovenWorldPos = new THREE.Vector3(1.75, backBarH + 0.3, backBarZ + 0.28);
+
+  interactables.push({
+    id: 'warmer-oven',
+    label: 'Oven Penghangat (3 Slot)',
+    object: ovenGroup,
+    getVerb: (holding) => (isFinishedDrink(holding) ? 'Taruh' : 'Sentuh'),
+    interact: (ctx) => hooks.onOvenInteract(ctx, ovenWorldPos),
+  });
+
   // 7) Sink on Back Bar (wash dirty cups)
   const sinkGroup = new THREE.Group();
   sinkGroup.position.set(-2.15, backBarH + 0.06, backBarZ);
@@ -936,6 +1020,61 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     }
   };
 
+  const setOvenDoorOpen = (open: boolean) => {
+    ovenDoorTarget = open ? 1 : 0;
+    ovenDoorVel += open ? 3.5 : -2.5;
+  };
+
+  const updateOvenVisuals = (tempRatio: number, occupied: boolean[]) => {
+    ovenCupMeshes.forEach((m, idx) => {
+      m.visible = Boolean(occupied[idx]);
+    });
+    const clamped = Math.max(0.05, Math.min(1, tempRatio));
+    ovenTempBarFill.scale.x = clamped;
+    ovenTempBarFill.position.x = -(1 - clamped) * 0.32;
+    ovenTempBarFillMat.color.set(
+      clamped > 0.45 ? '#7A8B6F' : clamped > 0.15 ? '#CFA052' : '#C4663F'
+    );
+    ovenGlowMat.emissiveIntensity = 0.25 + clamped * 0.85;
+  };
+
+  const addPlacedDecor = (
+    uid: string,
+    mesh: THREE.Group,
+    x: number,
+    z: number,
+    rotY: number,
+    sizeX: number,
+    sizeZ: number,
+    isTable: boolean
+  ) => {
+    mesh.position.set(x, 0, z);
+    mesh.rotation.y = rotY;
+    group.add(mesh);
+
+    const rot90 = Math.abs(Math.sin(rotY)) > 0.5;
+    const hw = (rot90 ? sizeZ : sizeX) / 2;
+    const hd = (rot90 ? sizeX : sizeZ) / 2;
+    colliders.push({ minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd });
+
+    if (isTable) {
+      tableGroups.set(uid, mesh);
+      tableCupMeshes.set(uid, null);
+      interactables.push({
+        id: uid,
+        label: 'Meja Tambahan',
+        object: mesh,
+        getVerb: (holding) => {
+          const st = hooks.getTableCupState(uid);
+          if (st === 'dirty' && holding === 'none') return 'Bersihkan';
+          if (hooks.canServeTable(uid, holding)) return 'Sajikan';
+          return 'Sentuh';
+        },
+        interact: (ctx) => hooks.onTableInteract(uid, ctx, new THREE.Vector3(x, 0.9, z)),
+      });
+    }
+  };
+
   let dustTime = 0;
 
   const update = (dt: number, gameHour: number, isLowQuality: boolean) => {
@@ -948,6 +1087,12 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     doorVel += acc * dt;
     doorAngle += doorVel * dt;
     doorPivot.rotation.y = -doorAngle * (Math.PI * 0.56);
+
+    // Oven door spring-damper easing
+    const ovenAcc = (ovenDoorTarget - ovenDoorAngle) * 42 - ovenDoorVel * 9.5;
+    ovenDoorVel += ovenAcc * dt;
+    ovenDoorAngle += ovenDoorVel * dt;
+    ovenDoorPivot.rotation.x = ovenDoorAngle * (Math.PI * 0.42);
 
     // Espresso machine secondary motion (vibration + gauge needle + stream + LED)
     const brewing = hooks.isBrewing();
@@ -1026,10 +1171,14 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
       grinder: grinderWorldPos,
       espresso: espressoWorldPos,
       register: registerWorldPos,
+      oven: ovenWorldPos,
     },
     update,
     setDoorColliderActive,
     setTableVisualCup,
     pulseDoorOpenForNpc,
+    setOvenDoorOpen,
+    updateOvenVisuals,
+    addPlacedDecor,
   };
 }

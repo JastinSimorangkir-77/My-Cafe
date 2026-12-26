@@ -6,6 +6,7 @@ import type { GridPoint, PathfindingGrid } from './Pathfinding';
 const NAMES = ['Rina', 'Budi', 'Sari', 'Dimas', 'Nadia', 'Fajar', 'Tika', 'Arif', 'Maya', 'Raka'];
 const SHIRT_COLORS = ['#C4663F', '#7A8B6F', '#8E6244', '#D29B62', '#5F736B', '#A6543D'];
 const HAIR_COLORS = ['#2B1D16', '#462D1F', '#1E1A18', '#5B3D2E'];
+const SKIN_COLORS = ['#E5B893', '#D4A17A', '#C38D67', '#ECC4A3'];
 
 export type CustomerBehavior =
   | 'inactive'
@@ -17,6 +18,8 @@ export type CustomerBehavior =
   | 'sitting_waiting'
   | 'drinking'
   | 'leaving';
+
+export type FacialExpression = 'netral' | 'senang' | 'menunggu' | 'kesal' | 'menikmati';
 
 export interface SeatDef {
   id: string;
@@ -36,6 +39,13 @@ interface PooledCustomer {
   root: THREE.Group;
   body: THREE.Mesh;
   head: THREE.Group;
+  eyeL: THREE.Group;
+  eyeR: THREE.Group;
+  browL: THREE.Mesh;
+  browR: THREE.Mesh;
+  mouth: THREE.Mesh;
+  glasses: THREE.Group;
+  cap: THREE.Group;
   armL: THREE.Mesh;
   armR: THREE.Mesh;
   legL: THREE.Mesh;
@@ -50,13 +60,16 @@ interface PooledCustomer {
   walkSpeed: number;
   gaitScale: number;
   animTime: number;
+  blinkTimer: number;
+  blinkDuration: number;
+  talkTimer: number;
   targetYaw: number;
   path: GridPoint[];
   orderId: string | null;
   seatId: string | null;
   drinkTimer: number;
-  queueSlot: number;
   happyWaveTimer: number;
+  expression: FacialExpression;
 }
 
 export interface CustomerManagerCallbacks {
@@ -105,6 +118,28 @@ export class CustomerManager {
     }
   }
 
+  /** Mendaftarkan kursi baru saat pemain memasang meja tambahan dari Store */
+  public addDynamicTableSeats(tableId: string, x: number, z: number, rotY: number): void {
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const localOffsets: Array<[number, number, number]> = [
+      [0, -0.78, 0],
+      [0, 0.78, Math.PI],
+    ];
+    localOffsets.forEach(([lx, lz, faceLocal], idx) => {
+      const wx = x + lx * cos + lz * sin;
+      const wz = z - lx * sin + lz * cos;
+      this.seats.push({
+        id: `${tableId}-s${idx}`,
+        tableId,
+        x: wx,
+        z: wz,
+        faceAngle: rotY + faceLocal,
+        reservedBy: null,
+      });
+    });
+  }
+
   private createPooledCustomer(index: number): PooledCustomer {
     const root = new THREE.Group();
     root.visible = false;
@@ -114,11 +149,17 @@ export class CustomerManager {
       roughness: 0.78,
     });
     const pantsMat = new THREE.MeshStandardMaterial({ color: '#3E312B', roughness: 0.85 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: '#E1B491', roughness: 0.72 });
+    const skinMat = new THREE.MeshStandardMaterial({
+      color: SKIN_COLORS[index % SKIN_COLORS.length],
+      roughness: 0.72,
+    });
     const hairMat = new THREE.MeshStandardMaterial({
       color: HAIR_COLORS[index % HAIR_COLORS.length],
       roughness: 0.82,
     });
+    const darkInkMat = new THREE.MeshStandardMaterial({ color: '#1E1410', roughness: 0.4 });
+    const scleraMat = new THREE.MeshStandardMaterial({ color: '#FAF6F0', roughness: 0.35 });
+    const mouthMat = new THREE.MeshStandardMaterial({ color: '#7D3C32', roughness: 0.55 });
 
     const legGeo = new THREE.BoxGeometry(0.14, 0.56, 0.14);
     const legL = new THREE.Mesh(legGeo, pantsMat);
@@ -153,6 +194,7 @@ export class CustomerManager {
     cupInHand.visible = false;
     armR.add(cupInHand);
 
+    // Kepala & wajah prosedural jelas (maju di sumbu +Z tanpa z-fighting)
     const head = new THREE.Group();
     head.position.set(0, 1.32, 0);
     root.add(head);
@@ -161,9 +203,65 @@ export class CustomerManager {
     skull.castShadow = true;
     head.add(skull);
 
-    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.32), hairMat);
-    hair.position.y = 0.13;
+    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.32), hairMat);
+    hair.position.set(0, 0.14, -0.01);
     head.add(hair);
+
+    // Mata kiri & kanan (sclera di z=0.156, pupil di z=0.165)
+    const makeEye = (x: number): THREE.Group => {
+      const eg = new THREE.Group();
+      eg.position.set(x, 0.03, 0.156);
+      const white = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.056, 0.014), scleraMat);
+      eg.add(white);
+      const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.036, 0.014), darkInkMat);
+      pupil.position.set(0, -0.002, 0.009);
+      eg.add(pupil);
+      return eg;
+    };
+    const eyeL = makeEye(-0.072);
+    const eyeR = makeEye(0.072);
+    head.add(eyeL, eyeR);
+
+    // Alis kiri & kanan
+    const browL = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.018, 0.016), hairMat);
+    browL.position.set(-0.072, 0.088, 0.158);
+    const browR = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.018, 0.016), hairMat);
+    browR.position.set(0.072, 0.088, 0.158);
+    head.add(browL, browR);
+
+    // Hidung mungil
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.048, 0.045), skinMat);
+    nose.position.set(0, -0.018, 0.168);
+    head.add(nose);
+
+    // Mulut
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.024, 0.016), mouthMat);
+    mouth.position.set(0, -0.086, 0.157);
+    head.add(mouth);
+
+    // Aksesoris: kacamata
+    const glasses = new THREE.Group();
+    const gMat = new THREE.MeshStandardMaterial({ color: '#2B1D16', roughness: 0.3, metalness: 0.5 });
+    const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.074, 0.014), gMat);
+    frameL.position.set(-0.072, 0.03, 0.172);
+    const frameR = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.074, 0.014), gMat);
+    frameR.position.set(0.072, 0.03, 0.172);
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.014, 0.014), gMat);
+    bridge.position.set(0, 0.036, 0.174);
+    glasses.add(frameL, frameR, bridge);
+    glasses.visible = index % 3 === 0;
+    head.add(glasses);
+
+    // Aksesoris: topi
+    const cap = new THREE.Group();
+    const capMat = new THREE.MeshStandardMaterial({ color: PALETTE.sage, roughness: 0.8 });
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.09, 0.33), capMat);
+    crown.position.set(0, 0.2, 0);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.025, 0.16), capMat);
+    visor.position.set(0, 0.165, 0.21);
+    cap.add(crown, visor);
+    cap.visible = index % 4 === 1;
+    head.add(cap);
 
     // Diegetic patience bar + ekspresi
     const badgeCanvas = document.createElement('canvas');
@@ -174,7 +272,7 @@ export class CustomerManager {
     badgeTex.colorSpace = THREE.SRGBColorSpace;
     const badgeMat = new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false });
     const badgeSprite = new THREE.Sprite(badgeMat);
-    badgeSprite.position.set(0, 1.92, 0);
+    badgeSprite.position.set(0, 1.98, 0);
     badgeSprite.scale.set(0.75, 0.26, 1);
     badgeSprite.visible = false;
     root.add(badgeSprite);
@@ -188,6 +286,13 @@ export class CustomerManager {
       root,
       body,
       head,
+      eyeL,
+      eyeR,
+      browL,
+      browR,
+      mouth,
+      glasses,
+      cap,
       armL,
       armR,
       legL,
@@ -201,13 +306,16 @@ export class CustomerManager {
       walkSpeed: 1.5,
       gaitScale: 1.0,
       animTime: 0,
+      blinkTimer: 1.5 + Math.random() * 3.5,
+      blinkDuration: 0,
+      talkTimer: 0,
       targetYaw: 0,
       path: [],
       orderId: null,
       seatId: null,
       drinkTimer: 0,
-      queueSlot: -1,
       happyWaveTimer: 0,
+      expression: 'netral',
     };
   }
 
@@ -285,6 +393,8 @@ export class CustomerManager {
 
     this.orders.transition(order.id, 'dipesan');
     npc.happyWaveTimer = 0.9;
+    npc.talkTimer = 1.1;
+    npc.expression = 'senang';
 
     if (npc.type === 'takeaway') {
       order.paidAtRegister = true;
@@ -307,6 +417,8 @@ export class CustomerManager {
     npc.cupInHand.visible = true;
     npc.badgeSprite.visible = false;
     npc.happyWaveTimer = 1.0;
+    npc.talkTimer = 0.9;
+    npc.expression = 'senang';
     npc.behavior = 'leaving';
     npc.path = this.pathfinder.findPath(
       { x: npc.root.position.x, z: npc.root.position.z },
@@ -321,8 +433,12 @@ export class CustomerManager {
     npc.drinkTimer = CUSTOMER_CONFIG.drinkDurationSec;
     npc.cupInHand.visible = true;
     npc.badgeSprite.visible = false;
+    npc.talkTimer = 0.7;
+    npc.expression = 'menikmati';
     npc.behavior = 'drinking';
-    this.callbacks.onShowToast(`${npc.name} sedang menikmati kopi di ${tableId === 'table-1' ? 'Meja 1' : 'Meja 2'}.`);
+    this.callbacks.onShowToast(
+      `${npc.name} sedang menikmati kopi di ${tableId === 'table-1' ? 'Meja 1' : tableId === 'table-2' ? 'Meja 2' : 'Meja Baru'}.`
+    );
   }
 
   public clearAll(): void {
@@ -339,30 +455,27 @@ export class CustomerManager {
     this.spawnTimer = 3.0;
   }
 
-  private removeFromQueue(npcId: string): void {
-    const idx = this.queueList.indexOf(npcId);
-    if (idx !== -1) this.queueList.splice(idx, 1);
-    this.queueList.forEach((id, slot) => {
-      const c = this.pool.find((x) => x.id === id);
-      if (c) {
-        c.queueSlot = slot;
-        if (c.behavior === 'walking_to_queue' || c.behavior === 'waiting_to_order') {
-          c.behavior = 'walking_to_queue';
-          c.path = this.pathfinder.findPath(
-            { x: c.root.position.x, z: c.root.position.z },
-            { x: this.queueBasePos.x, z: this.queueBasePos.z + slot * 0.92 }
-          );
-        }
-      }
-    });
-  }
-
   public countActive(): number {
     let n = 0;
     for (const c of this.pool) {
       if (c.behavior !== 'inactive') n += 1;
     }
     return n;
+  }
+
+  private removeFromQueue(npcId: string): void {
+    const idx = this.queueList.indexOf(npcId);
+    if (idx !== -1) this.queueList.splice(idx, 1);
+    this.queueList.forEach((id, slot) => {
+      const c = this.pool.find((x) => x.id === id);
+      if (c && (c.behavior === 'walking_to_queue' || c.behavior === 'waiting_to_order')) {
+        c.behavior = 'walking_to_queue';
+        c.path = this.pathfinder.findPath(
+          { x: c.root.position.x, z: c.root.position.z },
+          { x: this.queueBasePos.x, z: this.queueBasePos.z + slot * 0.92 }
+        );
+      }
+    });
   }
 
   private spawnCustomer(playerLevel: number): void {
@@ -381,6 +494,7 @@ export class CustomerManager {
     }
 
     const drink: DrinkId = Math.random() < 0.55 ? 'espresso' : 'americano';
+    const wantsSnack = Math.random() < CUSTOMER_CONFIG.snackChance;
     slot.id = `NPC-${this.seq++}`;
     slot.name = NAMES[Math.floor(Math.random() * NAMES.length)];
     slot.type = type;
@@ -394,13 +508,14 @@ export class CustomerManager {
     slot.root.visible = true;
     slot.cupInHand.visible = false;
     slot.happyWaveTimer = 0.6;
+    slot.expression = 'netral';
+    slot.glasses.visible = Math.random() < 0.35;
+    slot.cap.visible = Math.random() < 0.3;
 
-    // Variasi warna baju setiap spawn
     (slot.body.material as THREE.MeshStandardMaterial).color.set(
       SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)]
     );
 
-    const wantsSnack = Math.random() < CUSTOMER_CONFIG.snackChance;
     const order = this.orders.createOrder({
       customerId: slot.id,
       customerName: slot.name,
@@ -420,7 +535,6 @@ export class CustomerManager {
     } else {
       const qSlot = this.queueList.length;
       this.queueList.push(slot.id);
-      slot.queueSlot = qSlot;
       slot.behavior = 'walking_to_queue';
       slot.path = this.pathfinder.findPath(this.doorPos, {
         x: this.queueBasePos.x,
@@ -455,7 +569,13 @@ export class CustomerManager {
     c.badgeTex.needsUpdate = true;
   }
 
-  public update(dt: number, cafeOpen: boolean, gameHour: number, playerLevel = 1): void {
+  public update(
+    dt: number,
+    cafeOpen: boolean,
+    gameHour: number,
+    playerLevel = 1,
+    playerPos?: THREE.Vector3
+  ): void {
     if (cafeOpen) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
@@ -485,13 +605,11 @@ export class CustomerManager {
         }
       }
 
-      // Smooth turning
       let diff = c.targetYaw - c.root.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       c.root.rotation.y += diff * Math.min(1, dt * 8.5);
 
-      // Update transitions when arriving at destination
       if (c.path.length === 0) {
         if (c.behavior === 'walking_to_queue') {
           c.behavior = 'waiting_to_order';
@@ -501,9 +619,7 @@ export class CustomerManager {
           c.targetYaw = Math.PI;
         } else if (c.behavior === 'walking_to_seat') {
           const seat = this.seats.find((s) => s.id === c.seatId);
-          if (seat) {
-            c.targetYaw = seat.faceAngle;
-          }
+          if (seat) c.targetYaw = seat.faceAngle;
           c.behavior = 'sitting_waiting';
         } else if (c.behavior === 'leaving') {
           if (c.seatId) {
@@ -518,7 +634,6 @@ export class CustomerManager {
         }
       }
 
-      // Patience tick & diegetic badge
       if (
         (c.behavior === 'waiting_to_order' ||
           c.behavior === 'waiting_pickup' ||
@@ -529,6 +644,8 @@ export class CustomerManager {
         if (order) {
           order.patienceLeft -= dt;
           const ratio = Math.max(0, order.patienceLeft / order.patienceMax);
+          c.expression = ratio < 0.35 ? 'kesal' : ratio < 0.72 ? 'menunggu' : 'netral';
+
           c.badgeSprite.visible = true;
           c.badgeRefreshTimer -= dt;
           if (c.badgeRefreshTimer <= 0) {
@@ -544,6 +661,7 @@ export class CustomerManager {
               const seat = this.seats.find((s) => s.id === c.seatId);
               if (seat) seat.reservedBy = null;
             }
+            c.expression = 'kesal';
             c.badgeSprite.visible = false;
             c.behavior = 'leaving';
             c.path = this.pathfinder.findPath(
@@ -557,9 +675,9 @@ export class CustomerManager {
         c.badgeSprite.visible = false;
       }
 
-      // Drinking timer for dine-in
       if (c.behavior === 'drinking' && c.orderId) {
         c.drinkTimer -= dt;
+        c.expression = 'menikmati';
         if (c.drinkTimer <= 0) {
           const order = this.orders.getOrder(c.orderId);
           if (order) {
@@ -570,6 +688,7 @@ export class CustomerManager {
             if (seat) seat.reservedBy = null;
           }
           c.cupInHand.visible = false;
+          c.expression = 'senang';
           c.behavior = 'leaving';
           c.path = this.pathfinder.findPath(
             { x: c.root.position.x, z: c.root.position.z },
@@ -578,7 +697,60 @@ export class CustomerManager {
         }
       }
 
-      // Procedural animation blending (idle / walk / sit / drink / wave)
+      // Eye blink acak
+      c.blinkTimer -= dt;
+      if (c.blinkTimer <= 0) {
+        c.blinkDuration = 0.13;
+        c.blinkTimer = 2.4 + Math.random() * 4.2;
+      }
+      let eyeScaleY = 1;
+      if (c.blinkDuration > 0) {
+        c.blinkDuration = Math.max(0, c.blinkDuration - dt);
+        eyeScaleY = 0.12;
+      } else if (c.expression === 'menikmati') {
+        eyeScaleY = 0.45;
+      }
+      c.eyeL.scale.y = THREE.MathUtils.lerp(c.eyeL.scale.y, eyeScaleY, Math.min(1, dt * 18));
+      c.eyeR.scale.y = c.eyeL.scale.y;
+
+      // Facial expression transitions (eyebrows & mouth)
+      const browTilt = c.expression === 'kesal' ? 0.38 : c.expression === 'senang' ? -0.14 : c.expression === 'menunggu' ? 0.1 : 0;
+      const browY = c.expression === 'kesal' ? 0.072 : c.expression === 'senang' ? 0.098 : 0.088;
+      c.browL.rotation.z = THREE.MathUtils.lerp(c.browL.rotation.z, -browTilt, Math.min(1, dt * 8));
+      c.browR.rotation.z = THREE.MathUtils.lerp(c.browR.rotation.z, browTilt, Math.min(1, dt * 8));
+      c.browL.position.y = THREE.MathUtils.lerp(c.browL.position.y, browY, Math.min(1, dt * 8));
+      c.browR.position.y = c.browL.position.y;
+
+      let mouthScaleY = c.expression === 'senang' ? 1.35 : c.expression === 'kesal' ? 0.72 : 1.0;
+      if (c.talkTimer > 0) {
+        c.talkTimer = Math.max(0, c.talkTimer - dt);
+        mouthScaleY = 0.9 + Math.abs(Math.sin(c.animTime * 9)) * 1.1;
+      }
+      c.mouth.scale.y = THREE.MathUtils.lerp(c.mouth.scale.y, mouthScaleY, Math.min(1, dt * 14));
+      c.mouth.scale.x = THREE.MathUtils.lerp(
+        c.mouth.scale.x,
+        c.expression === 'senang' ? 1.2 : c.expression === 'kesal' ? 0.85 : 1.0,
+        Math.min(1, dt * 10)
+      );
+
+      // Head look-at ke pemain saat dekat
+      if (playerPos) {
+        const pdx = playerPos.x - c.root.position.x;
+        const pdz = playerPos.z - c.root.position.z;
+        const pDist = Math.hypot(pdx, pdz);
+        if (pDist < 4.0 && c.behavior !== 'leaving') {
+          const desiredWorldYaw = Math.atan2(pdx, pdz);
+          let relYaw = desiredWorldYaw - c.root.rotation.y;
+          while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+          while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+          relYaw = THREE.MathUtils.clamp(relYaw, -0.75, 0.75);
+          c.head.rotation.y = THREE.MathUtils.lerp(c.head.rotation.y, relYaw, Math.min(1, dt * 5.5));
+        } else {
+          c.head.rotation.y = THREE.MathUtils.lerp(c.head.rotation.y, 0, Math.min(1, dt * 5.5));
+        }
+      }
+
+      // Procedural body/limb blending
       c.animTime += dt * (moving ? 8.2 * c.gaitScale : 2.1);
       const sitting = c.behavior === 'sitting_waiting' || c.behavior === 'drinking';
       const targetBodyY = sitting ? -0.26 : 0;

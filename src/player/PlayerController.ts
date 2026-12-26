@@ -15,9 +15,14 @@ export class PlayerController {
   public invertY = false;
   public sensitivity = 1.0;
 
+  /** Opsional: dipanggil tiap langkah kaki sinkron dengan head bob */
+  public onFootstep: ((sprinting: boolean) => void) | null = null;
+
   private readonly velocity = new THREE.Vector3();
   private bobTimer = 0;
+  private lastBobSin = 0;
   private currentRoll = 0;
+  private prevYaw = 0;
   private shakeTimer = 0;
   private shakeIntensity = 0;
   private active = false;
@@ -101,15 +106,31 @@ export class PlayerController {
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
     const speedRatio = Math.min(1, speed / PLAYER_CONFIG.walkSpeed);
 
-    // Head bob & camera sway halus
+    // Head bob, footstep sync & camera sway/banking halus
     let bobY = 0;
-    if (this.headBobEnabled && speedRatio > 0.08) {
+    if (speedRatio > 0.08) {
       this.bobTimer += dt * PLAYER_CONFIG.headBobFrequency * (sprint ? 1.26 : 1.0);
-      const amp = sprint ? PLAYER_CONFIG.headBobAmpSprint : PLAYER_CONFIG.headBobAmpWalk;
-      bobY = Math.sin(this.bobTimer) * amp * speedRatio;
+      const curSin = Math.sin(this.bobTimer);
+      // Picu langkah saat melewati titik terendah siklus bob
+      if (this.lastBobSin > -0.85 && curSin <= -0.85 && this.onFootstep) {
+        this.onFootstep(sprint);
+      }
+      this.lastBobSin = curSin;
+      if (this.headBobEnabled) {
+        const amp = sprint ? PLAYER_CONFIG.headBobAmpSprint : PLAYER_CONFIG.headBobAmpWalk;
+        bobY = curSin * amp * speedRatio;
+      }
     } else {
       this.bobTimer = 0;
+      this.lastBobSin = 0;
     }
+
+    // Banking ringan saat strafe atau berbelok cepat
+    let yawDelta = this.yaw - this.prevYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    this.prevYaw = this.yaw;
+    const turnLean = THREE.MathUtils.clamp(yawDelta * 1.4, -0.02, 0.02);
 
     let shakeX = 0;
     let shakeY = 0;
@@ -121,7 +142,9 @@ export class PlayerController {
       if (this.shakeTimer <= 0) this.shakeIntensity = 0;
     }
 
-    const targetRoll = this.cameraSwayEnabled ? -moveX * PLAYER_CONFIG.cameraSwayRoll * speedRatio : 0;
+    const targetRoll = this.cameraSwayEnabled
+      ? -moveX * PLAYER_CONFIG.cameraSwayRoll * speedRatio + turnLean
+      : 0;
     this.currentRoll = THREE.MathUtils.lerp(this.currentRoll, targetRoll, 1 - Math.exp(-10 * dt));
 
     this.syncCamera(bobY, this.currentRoll, shakeX, shakeY);
@@ -130,16 +153,20 @@ export class PlayerController {
 
   private resolveCollisions(colliders: Collider2D[]): void {
     const r = PLAYER_CONFIG.radius;
-    const minRoomX = -ROOM_CONFIG.width / 2 + r;
-    const maxRoomX = ROOM_CONFIG.width / 2 - r;
-    const minRoomZ = -ROOM_CONFIG.depth / 2 + r;
-    const maxRoomZ = ROOM_CONFIG.depth / 2 + 2.8;
+    const frontWallZ = ROOM_CONFIG.depth / 2;
+    const isInside = this.position.z < frontWallZ + 0.12;
 
-    this.position.x = THREE.MathUtils.clamp(this.position.x, minRoomX, maxRoomX);
-    this.position.z = THREE.MathUtils.clamp(this.position.z, minRoomZ, maxRoomZ);
+    // Jika di dalam kafe, batasi dinding kiri/kanan/belakang kafe.
+    // Jika sudah keluar pintu, izinkan free-roam ke trotoar & sekitar perempatan!
+    if (isInside) {
+      this.position.x = THREE.MathUtils.clamp(this.position.x, -ROOM_CONFIG.width / 2 + r, ROOM_CONFIG.width / 2 - r);
+      this.position.z = Math.max(this.position.z, -ROOM_CONFIG.depth / 2 + r);
+    } else {
+      this.position.x = THREE.MathUtils.clamp(this.position.x, -16.0, 19.0);
+      this.position.z = THREE.MathUtils.clamp(this.position.z, frontWallZ + 0.25 + r, frontWallZ + 17.5);
+    }
 
     // Batas dinding depan kiri/kanan selain bukaan pintu (-0.62..+0.62)
-    const frontWallZ = ROOM_CONFIG.depth / 2;
     if (this.position.z > frontWallZ - r && this.position.z < frontWallZ + 0.25 + r) {
       if (this.position.x < -0.62 + r || this.position.x > 0.62 - r) {
         if (this.position.z < frontWallZ + 0.1) {

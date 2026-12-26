@@ -100,6 +100,8 @@
         <div id="placement-status" class="placement-status valid">Posisi Valid (Grid 0.5m)</div>
         <div class="placement-actions">
           <button type="button" id="btn-place-rotate" class="btn-secondary">Putar 90° (R)</button>
+          <button type="button" id="btn-place-store" class="btn-secondary hidden">Simpan</button>
+          <button type="button" id="btn-place-sell" class="btn-secondary hidden">Jual 50%</button>
           <button type="button" id="btn-place-cancel" class="btn-secondary">Batal</button>
           <button type="button" id="btn-place-confirm" class="btn-primary btn-sm">Pasang</button>
         </div>
@@ -141,10 +143,16 @@
         </div>
 
         <div class="store-tabs" id="store-tabs">
-          <button type="button" data-cat="perabotan" class="active">Perabotan</button>
-          <button type="button" data-cat="aksesoris">Aksesoris</button>
+          <button type="button" data-cat="bahan" class="active">Bahan</button>
           <button type="button" data-cat="perlengkapan">Perlengkapan</button>
-          <button type="button" data-cat="bahan">Bahan</button>
+          <button type="button" data-cat="perabotan">Perabotan</button>
+          <button type="button" data-cat="dekorasi">Dekorasi</button>
+        </div>
+
+        <div class="store-filters" id="store-filters">
+          <button type="button" data-filter="all" class="active">Semua</button>
+          <button type="button" data-filter="owned">Dimiliki</button>
+          <button type="button" data-filter="locked">Terkunci</button>
         </div>
 
         <div class="store-body">
@@ -159,10 +167,23 @@
               <span id="store-detail-price" class="store-detail-price">$0</span>
               <span id="store-detail-status" class="store-status ok">Tersedia</span>
             </div>
+            <div id="store-qty-row" class="store-qty-row hidden">
+              <button type="button" id="btn-qty-minus" class="btn-secondary btn-qty">-</button>
+              <span id="store-qty-val" class="store-qty-val">1</span>
+              <button type="button" id="btn-qty-plus" class="btn-secondary btn-qty">+</button>
+            </div>
             <div class="store-detail-actions">
-              <button type="button" id="btn-store-action" class="btn-primary btn-sm">Beli Barang</button>
+              <button type="button" id="btn-store-action" class="btn-primary btn-sm">+ Keranjang</button>
               <button type="button" id="btn-store-place" class="btn-secondary hidden">Pasang</button>
             </div>
+          </div>
+        </div>
+
+        <div class="store-cart-bar">
+          <span id="store-cart-summary" class="store-cart-summary">Keranjang kosong</span>
+          <div class="store-cart-btns">
+            <button type="button" id="btn-store-cart-clear" class="btn-secondary hidden">Kosongkan</button>
+            <button type="button" id="btn-store-checkout" class="btn-primary btn-sm" disabled>Beli Keranjang</button>
           </div>
         </div>
 
@@ -173,6 +194,17 @@
             <button type="button" id="btn-store-confirm-yes" class="btn-primary btn-sm">Ya, Beli</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Level Up Celebration Modal -->
+    <div id="modal-levelup" class="overlay-menu hidden">
+      <div class="menu-card levelup-card">
+        <div id="confetti-layer" class="confetti-layer"></div>
+        <div class="menu-badge">NAIK LEVEL!</div>
+        <h2 class="modal-title" id="levelup-title">Level 2</h2>
+        <div class="report-rows" id="levelup-rewards"></div>
+        <button type="button" id="btn-levelup-close" class="btn-primary">Lanjutkan</button>
       </div>
     </div>
 
@@ -234,8 +266,9 @@
         <div class="menu-hints">
           <span><strong>WASD</strong> Jalan</span>
           <span><strong>Mouse</strong> Lihat</span>
-          <span><strong>Shift</strong> Lari</span>
           <span><strong>E</strong> Interaksi</span>
+          <span><strong>Q</strong> Store</span>
+          <span><strong>Tab</strong> Kategori</span>
           <span><strong>Esc</strong> Menu</span>
         </div>
         <div class="menu-quality-row">
@@ -255,12 +288,19 @@
           <button type="button" id="btn-shake" class="toggle-btn active" aria-pressed="true">Aktif</button>
         </div>
         <div class="menu-quality-row menu-toggle-row">
-          <span>Musik Latar (Backsound):</span>
-          <button type="button" id="btn-music" class="toggle-btn active" aria-pressed="true">Aktif</button>
+          <span>Kurangi Gerakan (Aksesibilitas):</span>
+          <button type="button" id="btn-reduced-motion" class="toggle-btn" aria-pressed="false">Mati</button>
         </div>
-        <div class="menu-quality-row menu-toggle-row">
-          <span>Efek Suara & Ambient:</span>
-          <button type="button" id="btn-audio" class="toggle-btn active" aria-pressed="true">Aktif</button>
+        <div class="audio-sliders-box">
+          <div class="audio-sliders-head">
+            <span>Pengaturan Audio</span>
+            <button type="button" id="btn-audio" class="toggle-btn active" aria-pressed="true">Aktif</button>
+          </div>
+          <label class="slider-row"><span>Master</span><input type="range" id="vol-master" min="0" max="100" value="82" /><em id="vol-master-val">82%</em></label>
+          <label class="slider-row"><span>Backsound</span><input type="range" id="vol-music" min="0" max="100" value="68" /><em id="vol-music-val">68%</em></label>
+          <label class="slider-row"><span>Efek</span><input type="range" id="vol-sfx" min="0" max="100" value="85" /><em id="vol-sfx-val">85%</em></label>
+          <label class="slider-row"><span>Ambient</span><input type="range" id="vol-ambient" min="0" max="100" value="45" /><em id="vol-ambient-val">45%</em></label>
+          <label class="slider-row"><span>UI</span><input type="range" id="vol-ui" min="0" max="100" value="72" /><em id="vol-ui-val">72%</em></label>
         </div>
       </div>
     </div>

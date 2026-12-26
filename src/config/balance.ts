@@ -240,7 +240,7 @@ export const OVEN_CONFIG = {
   warmDurationSec: 90,
 } as const;
 
-export type StoreCategory = 'perabotan' | 'aksesoris' | 'perlengkapan' | 'bahan';
+export type StoreCategory = 'bahan' | 'perlengkapan' | 'perabotan' | 'dekorasi';
 
 export interface StoreItemDef {
   id: string;
@@ -267,15 +267,15 @@ export const STORE_CATALOG: StoreItemDef[] = [
   { id: 'mat-cup-ta', name: 'Gelas Takeaway (+10)', category: 'bahan', price: 14, unlockLevel: 1, description: 'Paket 10 gelas kertas untuk pesanan takeaway.', stockKey: 'cupTakeaway', stockAmount: 10, previewColor: '#EDE4D7' },
   { id: 'mat-cup-ce', name: 'Gelas Keramik (+4)', category: 'bahan', price: 22, unlockLevel: 1, description: '4 cangkir keramik tebal untuk dine-in.', stockKey: 'cupCeramic', stockAmount: 4, previewColor: '#F3E9DC' },
   { id: 'mat-croissant', name: 'Croissant (+6)', category: 'bahan', price: 18, unlockLevel: 1, description: '6 croissant mentega hangat pendamping kopi.', stockKey: 'croissant', stockAmount: 6, previewColor: '#D99B52' },
-  // Perabotan
-  { id: 'furn-table', name: 'Meja Kayu + 2 Kursi', category: 'perabotan', price: 140, unlockLevel: 1, description: 'Menambah kapasitas 2 pelanggan dine-in baru.', placeable: true, sizeX: 1.2, sizeZ: 1.9, previewColor: '#C99F76' },
-  { id: 'furn-sofa', name: 'Kursi Lounge Terakota', category: 'perabotan', price: 95, unlockLevel: 2, description: 'Kursi nyaman bergaya hangat untuk sudut santai.', placeable: true, sizeX: 0.9, sizeZ: 0.8, previewColor: '#C4663F' },
-  // Aksesoris
-  { id: 'acc-plant', name: 'Tanaman Pot Terakota', category: 'aksesoris', price: 45, unlockLevel: 1, description: 'Dekorasi hijau sage agar cafe makin asri.', placeable: true, sizeX: 0.6, sizeZ: 0.6, previewColor: '#7A8B6F' },
-  { id: 'acc-lamp', name: 'Lampu Lantai Hangat', category: 'aksesoris', price: 65, unlockLevel: 1, description: 'Lampu berdiri bernuansa kuning keemasan.', placeable: true, sizeX: 0.5, sizeZ: 0.5, previewColor: '#FFD7A3' },
   // Perlengkapan
   { id: 'eq-shelf', name: 'Rak Pajangan Kopi', category: 'perlengkapan', price: 120, unlockLevel: 2, description: 'Rak kayu rendah untuk toples biji kopi & mug.', placeable: true, sizeX: 1.1, sizeZ: 0.5, previewColor: '#8C5E3C' },
   { id: 'eq-sign', name: 'Papan Promo Kayu', category: 'perlengkapan', price: 80, unlockLevel: 3, description: 'Papan menu berdiri yang menarik pelanggan baru.', placeable: true, sizeX: 0.6, sizeZ: 0.5, previewColor: '#2B1D16' },
+  // Perabotan
+  { id: 'furn-table', name: 'Meja Kayu + 2 Kursi', category: 'perabotan', price: 140, unlockLevel: 1, description: 'Menambah kapasitas 2 pelanggan dine-in baru.', placeable: true, sizeX: 1.2, sizeZ: 1.9, previewColor: '#C99F76' },
+  { id: 'furn-sofa', name: 'Kursi Lounge Terakota', category: 'perabotan', price: 95, unlockLevel: 2, description: 'Kursi nyaman bergaya hangat untuk sudut santai.', placeable: true, sizeX: 0.9, sizeZ: 0.8, previewColor: '#C4663F' },
+  // Dekorasi
+  { id: 'acc-plant', name: 'Tanaman Pot Terakota', category: 'dekorasi', price: 45, unlockLevel: 1, description: 'Dekorasi hijau sage agar cafe makin asri.', placeable: true, sizeX: 0.6, sizeZ: 0.6, previewColor: '#7A8B6F' },
+  { id: 'acc-lamp', name: 'Lampu Lantai Hangat', category: 'dekorasi', price: 65, unlockLevel: 1, description: 'Lampu berdiri bernuansa kuning keemasan.', placeable: true, sizeX: 0.5, sizeZ: 0.5, previewColor: '#FFD7A3' },
 ];
 
 export const TIME_CONFIG = {

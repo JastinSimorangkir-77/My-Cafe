@@ -73,8 +73,10 @@ export interface CafeRoomBuildResult {
     rotY: number,
     sizeX: number,
     sizeZ: number,
-    isTable: boolean
+    isTable: boolean,
+    animateDrop?: boolean
   ) => void;
+  removePlacedDecor: (uid: string) => void;
 }
 
 function easeOutBack(t: number): number {
@@ -1038,6 +1040,9 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     ovenGlowMat.emissiveIntensity = 0.25 + clamped * 0.85;
   };
 
+  const placedRecords = new Map<string, { mesh: THREE.Group; collider: Collider2D }>();
+  const placedDropAnims: Array<{ mesh: THREE.Group; progress: number }> = [];
+
   const addPlacedDecor = (
     uid: string,
     mesh: THREE.Group,
@@ -1046,16 +1051,24 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     rotY: number,
     sizeX: number,
     sizeZ: number,
-    isTable: boolean
+    isTable: boolean,
+    animateDrop = false
   ) => {
-    mesh.position.set(x, 0, z);
+    mesh.position.set(x, animateDrop ? 0.45 : 0, z);
     mesh.rotation.y = rotY;
     group.add(mesh);
+
+    if (animateDrop) {
+      mesh.scale.set(0.86, 1.18, 0.86);
+      placedDropAnims.push({ mesh, progress: 0 });
+    }
 
     const rot90 = Math.abs(Math.sin(rotY)) > 0.5;
     const hw = (rot90 ? sizeZ : sizeX) / 2;
     const hd = (rot90 ? sizeX : sizeZ) / 2;
-    colliders.push({ minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd });
+    const collider: Collider2D = { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
+    colliders.push(collider);
+    placedRecords.set(uid, { mesh, collider });
 
     if (isTable) {
       tableGroups.set(uid, mesh);
@@ -1073,6 +1086,19 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
         interact: (ctx) => hooks.onTableInteract(uid, ctx, new THREE.Vector3(x, 0.9, z)),
       });
     }
+  };
+
+  const removePlacedDecor = (uid: string) => {
+    const rec = placedRecords.get(uid);
+    if (!rec) return;
+    group.remove(rec.mesh);
+    const cIdx = colliders.indexOf(rec.collider);
+    if (cIdx !== -1) colliders.splice(cIdx, 1);
+    const iIdx = interactables.findIndex((i) => i.id === uid);
+    if (iIdx !== -1) interactables.splice(iIdx, 1);
+    tableGroups.delete(uid);
+    tableCupMeshes.delete(uid);
+    placedRecords.delete(uid);
   };
 
   let dustTime = 0;
@@ -1116,6 +1142,22 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
       grinderGroup.rotation.y = Math.sin(grinderWobble * 36) * 0.05;
     } else {
       grinderGroup.rotation.y = 0;
+    }
+
+    // Drop spring animation for newly placed store items
+    for (let i = placedDropAnims.length - 1; i >= 0; i--) {
+      const a = placedDropAnims[i];
+      a.progress = Math.min(1, a.progress + dt * 3.4);
+      const e = easeOutBack(a.progress);
+      a.mesh.position.y = Math.max(0, THREE.MathUtils.lerp(0.45, 0, e));
+      const sxz = THREE.MathUtils.lerp(0.86, 1, e);
+      const sy = THREE.MathUtils.lerp(1.18, 1, e);
+      a.mesh.scale.set(sxz, sy, sxz);
+      if (a.progress >= 1) {
+        a.mesh.position.y = 0;
+        a.mesh.scale.set(1, 1, 1);
+        placedDropAnims.splice(i, 1);
+      }
     }
 
     // Cup drop ease-out-back
@@ -1180,5 +1222,6 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     setOvenDoorOpen,
     updateOvenVisuals,
     addPlacedDecor,
+    removePlacedDecor,
   };
 }

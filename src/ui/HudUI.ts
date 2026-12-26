@@ -1,4 +1,5 @@
 import { QUALITY_PROFILES, STOCK_CONFIG, type QualityPreset } from '../config/balance';
+import type { AudioSettingsSave } from '../core/SaveSystem';
 import type { DailyReport, DayPhase, StockKey } from '../core/EconomySystem';
 import type { ActiveOrder } from '../core/OrderSystem';
 import { getHeldLabel, type HeldItemType } from '../interaction/Interactable';
@@ -13,8 +14,10 @@ export interface HudCallbacks {
   onSelectQuality: (preset: QualityPreset) => void;
   onToggleHeadBob: () => void;
   onToggleShake: () => void;
-  onToggleMusic: () => void;
+  onToggleReducedMotion: () => void;
+  onAudioSliderChange: (bus: keyof Omit<AudioSettingsSave, 'muted'>, value01: number) => void;
   onToggleAudio: () => void;
+  onCloseLevelUp: () => void;
   onInteractClick: () => void;
   onOpenStore: () => void;
   onOpenPos: () => void;
@@ -55,8 +58,13 @@ export class HudUI {
   private readonly qualityGroup = document.getElementById('menu-quality-group')!;
   private readonly headBobBtn = document.getElementById('btn-headbob')!;
   private readonly shakeBtn = document.getElementById('btn-shake')!;
-  private readonly musicBtn = document.getElementById('btn-music')!;
+  private readonly reducedMotionBtn = document.getElementById('btn-reduced-motion')!;
   private readonly audioBtn = document.getElementById('btn-audio')!;
+  private readonly levelUpModalEl = document.getElementById('modal-levelup')!;
+  private readonly levelUpTitleEl = document.getElementById('levelup-title')!;
+  private readonly levelUpRewardsEl = document.getElementById('levelup-rewards')!;
+  private readonly levelUpCloseBtn = document.getElementById('btn-levelup-close')!;
+  private readonly confettiLayerEl = document.getElementById('confetti-layer')!;
 
   private readonly posModalEl = document.getElementById('modal-pos')!;
   private readonly posTitleEl = document.getElementById('pos-title')!;
@@ -94,9 +102,25 @@ export class HudUI {
     this.qualityBtn.addEventListener('click', () => callbacks.onCycleQuality());
     this.headBobBtn.addEventListener('click', () => callbacks.onToggleHeadBob());
     this.shakeBtn.addEventListener('click', () => callbacks.onToggleShake());
-    this.musicBtn.addEventListener('click', () => callbacks.onToggleMusic());
+    this.reducedMotionBtn.addEventListener('click', () => callbacks.onToggleReducedMotion());
     this.audioBtn.addEventListener('click', () => callbacks.onToggleAudio());
+    this.levelUpCloseBtn.addEventListener('click', () => {
+      this.levelUpModalEl.classList.add('hidden');
+      callbacks.onCloseLevelUp();
+    });
     this.promptEl.addEventListener('click', () => callbacks.onInteractClick());
+
+    const buses: Array<keyof Omit<AudioSettingsSave, 'muted'>> = ['master', 'music', 'sfx', 'ambient', 'ui'];
+    buses.forEach((bus) => {
+      const input = document.getElementById(`vol-${bus}`) as HTMLInputElement | null;
+      const valEl = document.getElementById(`vol-${bus}-val`);
+      if (!input || !valEl) return;
+      input.addEventListener('input', () => {
+        const pct = Number(input.value);
+        valEl.textContent = `${pct}%`;
+        callbacks.onAudioSliderChange(bus, pct / 100);
+      });
+    });
 
     this.qualityGroup.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -192,10 +216,51 @@ export class HudUI {
     this.shakeBtn.setAttribute('aria-pressed', String(enabled));
   }
 
-  public setMusicEnabled(enabled: boolean): void {
-    this.musicBtn.classList.toggle('active', enabled);
-    this.musicBtn.textContent = enabled ? 'Aktif' : 'Mati';
-    this.musicBtn.setAttribute('aria-pressed', String(enabled));
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotionBtn.classList.toggle('active', enabled);
+    this.reducedMotionBtn.textContent = enabled ? 'Aktif' : 'Mati';
+    this.reducedMotionBtn.setAttribute('aria-pressed', String(enabled));
+    document.body.classList.toggle('reduced-motion', enabled);
+  }
+
+  public syncAudioSliders(settings: AudioSettingsSave): void {
+    const buses: Array<keyof Omit<AudioSettingsSave, 'muted'>> = ['master', 'music', 'sfx', 'ambient', 'ui'];
+    buses.forEach((bus) => {
+      const pct = Math.round(settings[bus] * 100);
+      const input = document.getElementById(`vol-${bus}`) as HTMLInputElement | null;
+      const valEl = document.getElementById(`vol-${bus}-val`);
+      if (input) input.value = String(pct);
+      if (valEl) valEl.textContent = `${pct}%`;
+    });
+    this.setAudioEnabled(!settings.muted);
+  }
+
+  public showLevelUp(level: number, bonusMoney: number, decoName: string, reducedMotion: boolean): void {
+    this.levelUpTitleEl.textContent = `Selamat! Level ${level}`;
+    const rewards: Array<[string, string]> = [
+      ['Bonus Uang', `+$${bonusMoney}`],
+      ['Hadiah Dekorasi', decoName],
+      ['Status', 'Tersimpan otomatis di Inventaris'],
+    ];
+    this.levelUpRewardsEl.innerHTML = rewards
+      .map(
+        ([k, v], i) =>
+          `<div class="report-row" style="animation-delay:${i * 0.12}s"><span>${k}</span><span>${v}</span></div>`
+      )
+      .join('');
+    this.confettiLayerEl.innerHTML = '';
+    if (!reducedMotion) {
+      const colors = ['#C4663F', '#7A8B6F', '#FFD166', '#2B1D16'];
+      for (let i = 0; i < 24; i++) {
+        const p = document.createElement('div');
+        p.className = 'confetti-piece';
+        p.style.left = `${Math.random() * 100}%`;
+        p.style.background = colors[i % colors.length];
+        p.style.animationDelay = `${Math.random() * 0.4}s`;
+        this.confettiLayerEl.appendChild(p);
+      }
+    }
+    this.levelUpModalEl.classList.remove('hidden');
   }
 
   public setAudioEnabled(enabled: boolean): void {

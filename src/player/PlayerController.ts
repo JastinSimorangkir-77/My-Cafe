@@ -154,26 +154,30 @@ export class PlayerController {
   private resolveCollisions(colliders: Collider2D[]): void {
     const r = PLAYER_CONFIG.radius;
     const frontWallZ = ROOM_CONFIG.depth / 2;
-    const isInside = this.position.z < frontWallZ + 0.12;
+    const backWallZ = -ROOM_CONFIG.depth / 2;
+    const halfRoomW = ROOM_CONFIG.width / 2;
+    const doorHalfW = 0.62;
+    const wallOuterZ = frontWallZ + 0.24;
 
-    // Jika di dalam kafe, batasi dinding kiri/kanan/belakang kafe.
-    // Jika sudah keluar pintu, izinkan free-roam ke trotoar & sekitar perempatan!
-    if (isInside) {
-      this.position.x = THREE.MathUtils.clamp(this.position.x, -ROOM_CONFIG.width / 2 + r, ROOM_CONFIG.width / 2 - r);
-      this.position.z = Math.max(this.position.z, -ROOM_CONFIG.depth / 2 + r);
+    // Cek apakah pemain berada di dalam ruang kafe
+    if (this.position.z < frontWallZ + 0.04) {
+      // Di dalam kafe: batasi dinding kiri, kanan, dan belakang
+      this.position.x = THREE.MathUtils.clamp(this.position.x, -halfRoomW + r, halfRoomW - r);
+      this.position.z = Math.max(this.position.z, backWallZ + r);
     } else {
-      this.position.x = THREE.MathUtils.clamp(this.position.x, -16.0, 19.0);
-      this.position.z = THREE.MathUtils.clamp(this.position.z, frontWallZ + 0.25 + r, frontWallZ + 17.5);
+      // Di luar kafe: izinkan free-roam luas ke trotoar, taman, & sekitar perempatan
+      this.position.x = THREE.MathUtils.clamp(this.position.x, -34.0, 38.0);
+      this.position.z = Math.min(this.position.z, frontWallZ + 38.0);
     }
 
-    // Batas dinding depan kiri/kanan selain bukaan pintu (-0.62..+0.62)
-    if (this.position.z > frontWallZ - r && this.position.z < frontWallZ + 0.25 + r) {
-      if (this.position.x < -0.62 + r || this.position.x > 0.62 - r) {
-        if (this.position.z < frontWallZ + 0.1) {
-          this.position.z = frontWallZ - r;
-        } else {
-          this.position.z = frontWallZ + 0.25 + r;
-        }
+    // Dinding depan kiri/kanan: hanya menghalangi di luar celah pintu (-0.62..+0.62).
+    // Melalui celah pintu, pemain bebas keluar MAUPUN masuk kembali ke dalam kafe!
+    const inDoorGap = this.position.x > -doorHalfW + r && this.position.x < doorHalfW - r;
+    if (!inDoorGap && this.position.z > frontWallZ - r && this.position.z < wallOuterZ + r) {
+      if (this.position.z < frontWallZ + 0.12) {
+        this.position.z = frontWallZ - r;
+      } else {
+        this.position.z = wallOuterZ + r;
       }
     }
 

@@ -54,11 +54,11 @@ export class HudUI {
   private readonly replayStoryBtn = document.getElementById('btn-replay-story')!;
   private readonly replayTutorialBtn = document.getElementById('btn-replay-tutorial')!;
   private readonly pauseBtn = document.getElementById('btn-pause')!;
-  private readonly menuMgrOpenBtn = document.getElementById('btn-menu-mgr-open')!;
+  private readonly menuMgrOpenBtn = document.getElementById('btn-menu-mgr-open');
   private readonly staffOpenBtn = document.getElementById('btn-staff-open')!;
   private readonly storeOpenBtn = document.getElementById('btn-store-open')!;
-  private readonly posOpenBtn = document.getElementById('btn-pos-open')!;
-  private readonly qualityBtn = document.getElementById('btn-quality')!;
+  private readonly posOpenBtn = document.getElementById('btn-pos-open');
+  private readonly qualityBtn = document.getElementById('btn-quality');
   private readonly qualityGroup = document.getElementById('menu-quality-group')!;
   private readonly headBobBtn = document.getElementById('btn-headbob')!;
   private readonly shakeBtn = document.getElementById('btn-shake')!;
@@ -96,16 +96,16 @@ export class HudUI {
     this.replayStoryBtn.addEventListener('click', () => callbacks.onReplayStory());
     this.replayTutorialBtn.addEventListener('click', () => callbacks.onReplayTutorial());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
-    this.menuMgrOpenBtn.addEventListener('click', () => callbacks.onOpenMenuMgr());
+    this.menuMgrOpenBtn?.addEventListener('click', () => callbacks.onOpenMenuMgr());
     this.staffOpenBtn.addEventListener('click', () => callbacks.onOpenStaff());
     this.storeOpenBtn.addEventListener('click', () => callbacks.onOpenStore());
-    this.posOpenBtn.addEventListener('click', () => callbacks.onOpenPos());
+    this.posOpenBtn?.addEventListener('click', () => callbacks.onOpenPos());
     this.posCloseBtn.addEventListener('click', () => callbacks.onClosePos());
     this.loanBtn.addEventListener('click', () => callbacks.onTakeLoan());
     this.dayActionBtn.addEventListener('click', () => callbacks.onDayAction());
     this.nextDayBtn.addEventListener('click', () => callbacks.onNextDay());
 
-    this.qualityBtn.addEventListener('click', () => callbacks.onCycleQuality());
+    this.qualityBtn?.addEventListener('click', () => callbacks.onCycleQuality());
     this.headBobBtn.addEventListener('click', () => callbacks.onToggleHeadBob());
     this.shakeBtn.addEventListener('click', () => callbacks.onToggleShake());
     this.reducedMotionBtn.addEventListener('click', () => callbacks.onToggleReducedMotion());
@@ -208,7 +208,9 @@ export class HudUI {
   }
 
   public setQuality(preset: QualityPreset): void {
-    this.qualityBtn.textContent = QUALITY_PROFILES[preset].label;
+    if (this.qualityBtn) {
+      this.qualityBtn.textContent = QUALITY_PROFILES[preset].label;
+    }
     this.qualityGroup.querySelectorAll('button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.quality === preset);
     });

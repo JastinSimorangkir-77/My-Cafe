@@ -16,6 +16,7 @@ export interface HudCallbacks {
   onToggleMusic: () => void;
   onToggleAudio: () => void;
   onInteractClick: () => void;
+  onOpenStore: () => void;
   onOpenPos: () => void;
   onClosePos: () => void;
   onBuyStock: (key: StockKey) => void;
@@ -48,6 +49,7 @@ export class HudUI {
   private readonly replayStoryBtn = document.getElementById('btn-replay-story')!;
   private readonly replayTutorialBtn = document.getElementById('btn-replay-tutorial')!;
   private readonly pauseBtn = document.getElementById('btn-pause')!;
+  private readonly storeOpenBtn = document.getElementById('btn-store-open')!;
   private readonly posOpenBtn = document.getElementById('btn-pos-open')!;
   private readonly qualityBtn = document.getElementById('btn-quality')!;
   private readonly qualityGroup = document.getElementById('menu-quality-group')!;
@@ -72,6 +74,8 @@ export class HudUI {
   private toastTimer = 0;
   private displayMoney = 500;
   private targetMoney = 500;
+  private readonly ticketEls = new Map<string, HTMLElement>();
+  private readonly closingTicketIds = new Set<string>();
 
   constructor(callbacks: HudCallbacks, isMobile: boolean) {
     this.promptKeyEl.textContent = isMobile ? 'Tap' : 'E';
@@ -80,6 +84,7 @@ export class HudUI {
     this.replayStoryBtn.addEventListener('click', () => callbacks.onReplayStory());
     this.replayTutorialBtn.addEventListener('click', () => callbacks.onReplayTutorial());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
+    this.storeOpenBtn.addEventListener('click', () => callbacks.onOpenStore());
     this.posOpenBtn.addEventListener('click', () => callbacks.onOpenPos());
     this.posCloseBtn.addEventListener('click', () => callbacks.onClosePos());
     this.loanBtn.addEventListener('click', () => callbacks.onTakeLoan());
@@ -278,29 +283,92 @@ export class HudUI {
 
   public updateOrders(orders: ActiveOrder[]): void {
     const visible = orders.slice(0, 4);
-    this.ticketsEl.innerHTML = visible
-      .map((o) => {
-        const ratio = Math.max(0, Math.min(100, (o.patienceLeft / o.patienceMax) * 100));
-        const drinkName = o.drink === 'espresso' ? 'Espresso' : 'Americano';
-        const snackPart = o.wantsSnack ? (o.snackServed ? ' + Croissant ✓' : ' + Croissant') : '';
-        const secs = Math.max(0, Math.ceil(o.patienceLeft));
-        const mm = Math.floor(secs / 60);
-        const ss = String(secs % 60).padStart(2, '0');
-        const tag = o.type === 'takeaway' ? 'Takeaway' : o.tableId === 'table-1' ? 'Meja 1' : 'Meja 2';
-        const barColor = ratio > 55 ? '#7A8B6F' : ratio > 25 ? '#CFA052' : '#C4663F';
-        return `
-          <div class="ticket-card">
-            <div class="ticket-top">
-              <span>${o.customerName}</span>
-              <span class="ticket-tag ${o.type === 'dine_in' ? 'dine' : ''}">${tag}</span>
-            </div>
-            <div class="ticket-drink">${drinkName}${o.drinkServed ? ' ✓' : ''}${snackPart}</div>
-            <div class="ticket-status">Status: ${o.status} • ${mm}:${ss}</div>
-            <div class="ticket-bar"><div class="ticket-bar-fill" style="width:${ratio}%;background:${barColor}"></div></div>
+    const activeIds = new Set(visible.map((o) => o.id));
+
+    for (const o of visible) {
+      if (this.closingTicketIds.has(o.id)) continue;
+      const ratio = Math.max(0, Math.min(100, (o.patienceLeft / o.patienceMax) * 100));
+      const drinkName = o.drink === 'espresso' ? 'Espresso' : 'Americano';
+      const snackPart = o.wantsSnack ? (o.snackServed ? ' + Croissant ✓' : ' + Croissant') : '';
+      const secs = Math.max(0, Math.ceil(o.patienceLeft));
+      const mm = Math.floor(secs / 60);
+      const ss = String(secs % 60).padStart(2, '0');
+      const tag = o.type === 'takeaway' ? 'Takeaway' : o.tableId === 'table-1' ? 'Meja 1' : o.tableId === 'table-2' ? 'Meja 2' : 'Meja';
+      const barColor = ratio > 55 ? '#7A8B6F' : ratio > 25 ? '#CFA052' : '#C4663F';
+
+      let card = this.ticketEls.get(o.id);
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'ticket-card';
+        card.innerHTML = `
+          <div class="ticket-top">
+            <span class="t-name"></span>
+            <span class="ticket-tag"></span>
           </div>
+          <div class="ticket-drink"></div>
+          <div class="ticket-status"></div>
+          <div class="ticket-bar"><div class="ticket-bar-fill"></div></div>
         `;
-      })
-      .join('');
+        this.ticketEls.set(o.id, card);
+        this.ticketsEl.appendChild(card);
+      }
+
+      const nameEl = card.querySelector('.t-name') as HTMLElement;
+      const tagEl = card.querySelector('.ticket-tag') as HTMLElement;
+      const drinkEl = card.querySelector('.ticket-drink') as HTMLElement;
+      const statusEl = card.querySelector('.ticket-status') as HTMLElement;
+      const fillEl = card.querySelector('.ticket-bar-fill') as HTMLElement;
+
+      nameEl.textContent = o.customerName;
+      tagEl.textContent = tag;
+      tagEl.className = `ticket-tag${o.type === 'dine_in' ? ' dine' : ''}`;
+      drinkEl.textContent = `${drinkName}${o.drinkServed ? ' ✓' : ''}${snackPart}`;
+      statusEl.textContent = `Status: ${o.status} • ${mm}:${ss}`;
+      fillEl.style.width = `${ratio}%`;
+      fillEl.style.background = barColor;
+    }
+
+    // Hapus kartu yang tidak lagi aktif (kecuali yang sedang animasi centang/silang)
+    for (const [id, el] of this.ticketEls.entries()) {
+      if (!activeIds.has(id) && !this.closingTicketIds.has(id)) {
+        el.remove();
+        this.ticketEls.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Animasi akhir tiket pesanan:
+   * SVG stroke-draw (centang untuk sukses / silang untuk batal),
+   * tahan 1 detik, lalu fade + slide-out agar kartu lain reflow halus.
+   */
+  public resolveOrderTicket(orderId: string, outcome: 'success' | 'cancel'): void {
+    const card = this.ticketEls.get(orderId);
+    if (!card || this.closingTicketIds.has(orderId)) return;
+    this.closingTicketIds.add(orderId);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'ticket-outcome';
+    overlay.innerHTML =
+      outcome === 'success'
+        ? `<svg class="outcome-svg" viewBox="0 0 40 40"><path class="outcome-path ok" d="M10 21 L17 28 L31 12"/></svg>`
+        : `<svg class="outcome-svg" viewBox="0 0 40 40"><path class="outcome-path fail" d="M12 12 L28 28 M28 12 L12 28"/></svg>`;
+    card.appendChild(overlay);
+
+    window.setTimeout(() => {
+      card.classList.add('closing');
+      window.setTimeout(() => {
+        card.remove();
+        this.ticketEls.delete(orderId);
+        this.closingTicketIds.delete(orderId);
+      }, 320);
+    }, 1000);
+  }
+
+  public clearOrderTickets(): void {
+    this.ticketEls.forEach((el) => el.remove());
+    this.ticketEls.clear();
+    this.closingTicketIds.clear();
   }
 
   public setInteractionTarget(target: InteractionTarget | null): void {

@@ -33,6 +33,9 @@
         </div>
 
         <div class="hud-cluster hud-actions">
+          <button type="button" id="btn-store-open" class="hud-btn hud-btn-store" title="Buka Store">
+            Store
+          </button>
           <button type="button" id="btn-pos-open" class="hud-btn hud-btn-accent" title="Kasir, Stok & Hari">
             Kasir
           </button>
@@ -90,6 +93,17 @@
       <!-- Toast & Juicy Popups -->
       <div id="toast" class="toast hidden"></div>
       <div id="fx-layer" class="fx-layer"></div>
+
+      <!-- Placement Mode Floating Bar -->
+      <div id="placement-bar" class="placement-bar hidden">
+        <div id="placement-title" class="placement-title">Mode Penataan</div>
+        <div id="placement-status" class="placement-status valid">Posisi Valid (Grid 0.5m)</div>
+        <div class="placement-actions">
+          <button type="button" id="btn-place-rotate" class="btn-secondary">Putar 90° (R)</button>
+          <button type="button" id="btn-place-cancel" class="btn-secondary">Batal</button>
+          <button type="button" id="btn-place-confirm" class="btn-primary btn-sm">Pasang</button>
+        </div>
+      </div>
     </div>
 
     <!-- Mobile Dual-Stick Controls -->
@@ -110,6 +124,69 @@
       <button type="button" id="mobile-sprint-btn" class="mobile-sprint-btn">
         Lari
       </button>
+    </div>
+
+    <!-- Store Modal (3D Preview, 4 Categories, Confirm Buy) -->
+    <div id="modal-store" class="overlay-menu hidden">
+      <div class="menu-card store-modal">
+        <div class="store-header">
+          <div>
+            <div class="menu-badge">TOKO MY CAFE</div>
+            <h2 class="modal-title" style="margin:0">Store & Inventaris</h2>
+          </div>
+          <div class="store-header-right">
+            <span class="hud-pill hud-money" id="store-money">$500</span>
+            <button type="button" id="btn-store-close" class="btn-secondary">Tutup</button>
+          </div>
+        </div>
+
+        <div class="store-tabs" id="store-tabs">
+          <button type="button" data-cat="perabotan" class="active">Perabotan</button>
+          <button type="button" data-cat="aksesoris">Aksesoris</button>
+          <button type="button" data-cat="perlengkapan">Perlengkapan</button>
+          <button type="button" data-cat="bahan">Bahan</button>
+        </div>
+
+        <div class="store-body">
+          <div class="store-grid" id="store-grid"></div>
+          <div class="store-detail">
+            <div class="store-preview-wrap">
+              <canvas id="store-preview-canvas" width="220" height="165"></canvas>
+            </div>
+            <h3 id="store-detail-name" class="store-detail-name">Pilih Item</h3>
+            <p id="store-detail-desc" class="store-detail-desc"></p>
+            <div class="store-detail-meta">
+              <span id="store-detail-price" class="store-detail-price">$0</span>
+              <span id="store-detail-status" class="store-status ok">Tersedia</span>
+            </div>
+            <div class="store-detail-actions">
+              <button type="button" id="btn-store-action" class="btn-primary btn-sm">Beli Barang</button>
+              <button type="button" id="btn-store-place" class="btn-secondary hidden">Pasang</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="store-confirm" class="store-confirm hidden">
+          <p id="store-confirm-text">Konfirmasi pembelian?</p>
+          <div class="store-confirm-btns">
+            <button type="button" id="btn-store-confirm-no" class="btn-secondary">Batal</button>
+            <button type="button" id="btn-store-confirm-yes" class="btn-primary btn-sm">Ya, Beli</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Warmer Oven Modal (3 Slots) -->
+    <div id="modal-oven" class="overlay-menu hidden">
+      <div class="menu-card modal-wide">
+        <div class="menu-badge">OVEN PENGHANGAT</div>
+        <h2 class="modal-title">3 Slot Penyimpanan Hangat</h2>
+        <p class="menu-subtitle" style="margin:0 0 12px">Simpan minuman berlebih agar tetap hangat selama 90 detik.</p>
+        <div id="oven-slots-grid" class="oven-slots-grid"></div>
+        <div class="pos-footer-actions">
+          <button type="button" id="btn-oven-close" class="btn-secondary">Tutup Pintu Oven</button>
+        </div>
+      </div>
     </div>
 
     <!-- Cash Register / Restock / Day Cycle Modal -->

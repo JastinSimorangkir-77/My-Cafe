@@ -32,12 +32,15 @@
           <div class="hud-pill hud-rating" id="hud-rating">★ 5.0</div>
         </div>
 
-        <div class="hud-cluster hud-actions">
+        <div class="hud-cluster hud-actions glass-navbar">
+          <button type="button" id="btn-menu-mgr-open" class="hud-btn" title="Ubah Nama & Harga Menu">
+            Harga
+          </button>
           <button type="button" id="btn-staff-open" class="hud-btn" title="Karyawan (K)">
-            Staf
+            Staff <kbd class="keybind-badge">K</kbd>
           </button>
           <button type="button" id="btn-store-open" class="hud-btn hud-btn-store" title="Buka Store (Q)">
-            Store
+            Store <kbd class="keybind-badge">Q</kbd>
           </button>
           <button type="button" id="btn-pos-open" class="hud-btn hud-btn-accent" title="Kasir, Stok & Hari">
             Kasir
@@ -45,14 +48,17 @@
           <button type="button" id="btn-quality" class="hud-btn" title="Ubah kualitas grafis">
             Sedang
           </button>
-          <button type="button" id="btn-pause" class="hud-btn" title="Menu (Esc)">
-            Menu
+          <button type="button" id="btn-pause" class="hud-btn" title="Pengaturan (Esc)">
+            Setting <kbd class="keybind-badge">ESC</kbd>
           </button>
         </div>
       </div>
 
       <!-- Order Tickets Strip (Diegetic Styled) -->
       <div id="order-tickets" class="order-tickets"></div>
+
+      <!-- Delivery Logistics Queue (20s countdown -> checkmark) -->
+      <div id="delivery-queue" class="delivery-queue"></div>
 
       <!-- Tutorial Mentor Card (Pak Raka) -->
       <div id="tutorial-card" class="tutorial-card hidden">
@@ -208,6 +214,22 @@
         <h2 class="modal-title" id="levelup-title">Level 2</h2>
         <div class="report-rows" id="levelup-rewards"></div>
         <button type="button" id="btn-levelup-close" class="btn-primary">Lanjutkan</button>
+      </div>
+    </div>
+
+    <!-- Dynamic Menu & Pricing Manager Modal -->
+    <div id="modal-menu-mgr" class="overlay-menu hidden">
+      <div class="menu-card modal-wide">
+        <div class="menu-badge">MANAJEMEN MENU & HARGA</div>
+        <h2 class="modal-title">Daftar Menu & Tarif</h2>
+        <p id="menu-mgr-hint" class="menu-subtitle" style="margin:0 0 10px">
+          Ubah nama menu dan harga jual secara real-time.
+        </p>
+        <div id="menu-mgr-rows" class="menu-mgr-rows"></div>
+        <div class="pos-footer-actions">
+          <button type="button" id="btn-menu-mgr-close" class="btn-secondary">Batal</button>
+          <button type="button" id="btn-menu-mgr-save" class="btn-primary btn-sm">Simpan Perubahan</button>
+        </div>
       </div>
     </div>
 

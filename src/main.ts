@@ -17,6 +17,7 @@ import {
   type StoreItemDef,
 } from './config/balance';
 import { TaskQueue } from './ai/TaskQueue';
+import { DeliveryManager } from './core/DeliveryManager';
 import { EconomySystem, type StockKey } from './core/EconomySystem';
 import { Engine } from './core/Engine';
 import { EventBus } from './core/EventBus';
@@ -47,11 +48,13 @@ import { InteractionSystem } from './interaction/InteractionSystem';
 import { FirstPersonHands } from './player/FirstPersonHands';
 import { PlayerController } from './player/PlayerController';
 import { HudUI } from './ui/HudUI';
+import { MenuManagerUI } from './ui/MenuManagerUI';
 import { MobileControls } from './ui/MobileControls';
 import { OvenUI } from './ui/OvenUI';
 import { StaffUI } from './ui/StaffUI';
 import { StoreUI, type CartEntry } from './ui/StoreUI';
 import { buildCafeRoom } from './world/CafeRoom';
+import { CityIntersection } from './world/CityIntersection';
 import { CustomerManager } from './world/CustomerManager';
 import { OpeningCinematic } from './world/OpeningCinematic';
 import { PathfindingGrid } from './world/Pathfinding';
@@ -76,7 +79,10 @@ class MyCafeApp {
   private readonly storeUI: StoreUI;
   private readonly ovenUI: OvenUI;
   private readonly staffUI: StaffUI;
+  private readonly menuMgrUI: MenuManagerUI;
   private readonly staff: StaffManager;
+  private readonly delivery: DeliveryManager;
+  private readonly city: CityIntersection;
 
   private readonly engine: Engine;
   private readonly cafeRoom: ReturnType<typeof buildCafeRoom>;
@@ -173,6 +179,25 @@ class MyCafeApp {
     });
     this.engine.scene.add(this.cafeRoom.group);
 
+    this.city = new CityIntersection();
+    this.engine.scene.add(this.city.group);
+
+    this.delivery = new DeliveryManager({
+      onDeliveryComplete: (item) => {
+        this.audio.playDoorBell(this.cafeRoom.positions.door);
+        const interactable = this.delivery.spawnParcel(item);
+        this.interactions.register(interactable);
+        this.hud.showToast(`Paket ${item.name} tiba di depan pintu masuk kafe!`);
+      },
+      onParcelInteract: (parcelId, item) => {
+        this.delivery.removeParcel(parcelId);
+        this.inventory[item.id] = (this.inventory[item.id] ?? 0) + 1;
+        this.persistSave();
+        this.startPlacementMode(item);
+      },
+    });
+    this.engine.scene.add(this.delivery.group);
+
     this.pathfinder = new PathfindingGrid(this.cafeRoom.colliders);
     this.customers = new CustomerManager(this.pathfinder, this.orders, {
       onCustomerEntered: () => {
@@ -244,6 +269,7 @@ class MyCafeApp {
           }
         },
         onInteractClick: () => this.performInteract(),
+        onOpenMenuMgr: () => this.openMenuMgrModal(),
         onOpenStaff: () => this.openStaffModal(),
         onOpenStore: () => this.openStoreModal(),
         onOpenPos: () => this.openPosModal(),
@@ -292,6 +318,16 @@ class MyCafeApp {
       onClose: () => this.closeStoreModal(),
       onCheckoutCart: (entries) => this.handleCheckoutCart(entries),
       onStartPlace: (item) => this.startPlacementMode(item),
+      onUiSound: () => this.audio.playUiClick(),
+    });
+
+    this.menuMgrUI = new MenuManagerUI({
+      onClose: () => this.closeMenuMgrModal(),
+      onSaveMenu: (menu) => {
+        this.menuMgrUI.setMenu(menu);
+        this.hud.showToast('Nama & harga menu diperbarui.');
+        this.persistSave();
+      },
       onUiSound: () => this.audio.playUiClick(),
     });
 
@@ -385,6 +421,9 @@ class MyCafeApp {
     if (saved.staff.length > 0) {
       this.staff.loadFromSave(saved.staff);
     }
+    if (saved.customMenu) {
+      this.menuMgrUI.setMenu(saved.customMenu);
+    }
 
     for (const p of this.placedItems) {
       const def = STORE_CATALOG.find((i) => i.id === p.itemId);
@@ -403,7 +442,7 @@ class MyCafeApp {
 
   private persistSave(): void {
     void this.saveSystem.save({
-      schemaVersion: 4,
+      schemaVersion: 5,
       savedAt: Date.now(),
       money: this.economy.money,
       loanDebt: this.economy.loanDebt,
@@ -418,12 +457,23 @@ class MyCafeApp {
       reducedMotion: this.reducedMotion,
       staff: this.staff.getRecords(),
       firstHireSeen: this.firstHireSeen,
+      customMenu: this.menuMgrUI.getMenu(),
     });
   }
 
   private bindGlobalEvents(): void {
     window.addEventListener('resize', () => this.engine.resize());
     window.addEventListener('keydown', (e) => {
+      // Input guardrail: abaikan pintasan saat fokus di field teks / IME composition
+      const target = e.target as HTMLElement | null;
+      if (
+        e.isComposing ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
       if (this.cinematic.isActive()) return;
       if (this.storeUI.isVisible() && this.storeUI.isConfirmOpen()) return;
 
@@ -439,7 +489,11 @@ class MyCafeApp {
 
       if (e.code === 'KeyK' && !e.repeat && this.isPlaying) {
         e.preventDefault();
-        if (this.staffUI.isVisible()) {
+        if (this.menuMgrUI.isVisible()) {
+      this.closeMenuMgrModal();
+      return;
+    }
+    if (this.staffUI.isVisible()) {
           this.closeStaffModal();
         } else if (!this.isModalOpen && !this.placingItem) {
           this.openStaffModal();
@@ -559,6 +613,10 @@ class MyCafeApp {
       this.cancelPlacementMode();
       return;
     }
+    if (this.menuMgrUI.isVisible()) {
+      this.closeMenuMgrModal();
+      return;
+    }
     if (this.staffUI.isVisible()) {
       this.closeStaffModal();
       return;
@@ -590,6 +648,29 @@ class MyCafeApp {
   }
 
   // ==================== KARYAWAN & AI ====================
+  private openMenuMgrModal(): void {
+    this.audio.unlock();
+    this.isModalOpen = true;
+    this.player.setActive(false);
+    this.input.setActive(false);
+    this.mobileControls.setVisible(false);
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.menuMgrUI.open();
+  }
+
+  private closeMenuMgrModal(): void {
+    this.menuMgrUI.close();
+    this.isModalOpen = false;
+    if (this.isPlaying) {
+      this.player.setActive(true);
+      this.input.setActive(true);
+      this.mobileControls.setVisible(this.isMobile);
+      if (!this.isMobile) this.requestDesktopPointerLock();
+    }
+  }
+
   private openStaffModal(): void {
     this.audio.unlock();
     this.isModalOpen = true;
@@ -861,11 +942,18 @@ class MyCafeApp {
         this.economy.stock[item.stockKey] += item.stockAmount * qty;
         this.economy.dailyStockCost += item.price * qty;
       } else {
-        this.inventory[item.id] = (this.inventory[item.id] ?? 0) + qty;
+        for (let k = 0; k < qty; k++) {
+          this.delivery.enqueue(item);
+        }
       }
     }
 
-    this.hud.showToast(`Pembelian selesai (-$${total})! Barang siap digunakan.`);
+    const hasParcel = entries.some((e) => e.item.placeable);
+    this.hud.showToast(
+      hasParcel
+        ? `Pembelian selesai (-$${total})! Kurir mengantar dalam 20 detik.`
+        : `Pembelian selesai (-$${total})! Stok langsung bertambah.`
+    );
     this.storeUI.refreshState(this.economy.money, this.level, this.inventory);
     this.persistSave();
   }
@@ -1614,10 +1702,15 @@ class MyCafeApp {
     soundPos?: THREE.Vector3,
     orderId?: string
   ): void {
-    const { loanCut } = this.economy.recordSale(price, tip);
+    const custom = this.menuMgrUI.getMenu();
+    const fb = this.menuMgrUI.getPriceFeedback(drink);
+    const effectivePrice = custom[drink].price || price;
+    const effectiveTip = Math.round(tip * fb.tipMul * 10) / 10;
+
+    const { loanCut } = this.economy.recordSale(effectivePrice, effectiveTip);
     this.hud.setMoney(this.economy.money);
     this.audio.playCashRegister(soundPos);
-    this.hud.spawnCoinFx(tip > 0.5 ? `+$${price} + $${tip.toFixed(1)} Tip!` : `+$${price}`);
+    this.hud.spawnCoinFx(effectiveTip > 0.5 ? `+$${effectivePrice} + $${effectiveTip.toFixed(1)} Tip!` : `+$${effectivePrice}`);
     if (orderId) {
       this.hud.resolveOrderTicket(orderId, 'success');
     }
@@ -1763,6 +1856,10 @@ class MyCafeApp {
           }
         }
 
+        // Update delivery pipeline (paused when modal/menu paused)
+        this.delivery.update(dt);
+        this.city.update(dt);
+
         // Update oven timer hanya saat tidak pause
         this.oven.update(dt);
         const avgTemp = this.oven.getAverageTempRatio();
@@ -1835,6 +1932,7 @@ class MyCafeApp {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.input.dispose();
+    this.delivery.clearAll();
     this.audio.dispose();
     this.events.clear();
     this.engine.dispose();

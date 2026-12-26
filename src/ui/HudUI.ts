@@ -19,6 +19,7 @@ export interface HudCallbacks {
   onToggleAudio: () => void;
   onCloseLevelUp: () => void;
   onInteractClick: () => void;
+  onOpenMenuMgr: () => void;
   onOpenStaff: () => void;
   onOpenStore: () => void;
   onOpenPos: () => void;
@@ -53,6 +54,7 @@ export class HudUI {
   private readonly replayStoryBtn = document.getElementById('btn-replay-story')!;
   private readonly replayTutorialBtn = document.getElementById('btn-replay-tutorial')!;
   private readonly pauseBtn = document.getElementById('btn-pause')!;
+  private readonly menuMgrOpenBtn = document.getElementById('btn-menu-mgr-open')!;
   private readonly staffOpenBtn = document.getElementById('btn-staff-open')!;
   private readonly storeOpenBtn = document.getElementById('btn-store-open')!;
   private readonly posOpenBtn = document.getElementById('btn-pos-open')!;
@@ -94,6 +96,7 @@ export class HudUI {
     this.replayStoryBtn.addEventListener('click', () => callbacks.onReplayStory());
     this.replayTutorialBtn.addEventListener('click', () => callbacks.onReplayTutorial());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
+    this.menuMgrOpenBtn.addEventListener('click', () => callbacks.onOpenMenuMgr());
     this.staffOpenBtn.addEventListener('click', () => callbacks.onOpenStaff());
     this.storeOpenBtn.addEventListener('click', () => callbacks.onOpenStore());
     this.posOpenBtn.addEventListener('click', () => callbacks.onOpenPos());

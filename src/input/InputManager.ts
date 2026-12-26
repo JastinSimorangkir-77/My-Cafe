@@ -36,6 +36,17 @@ export class InputManager {
     this.callbacks = callbacks;
 
     this.onKeyDownBound = (e) => {
+      // Input guardrail: jangan telan ketikan saat user fokus di field teks / IME composition
+      const target = e.target as HTMLElement | null;
+      if (
+        e.isComposing ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
       if (
         [
           'KeyW',

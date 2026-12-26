@@ -152,11 +152,61 @@ export const CUSTOMER_CONFIG = {
 } as const;
 
 export const STAFF_CONFIG = {
-  kasir: { unlockLevel: 3, hireCost: 180, dailyWage: 45, speed: 1.0, accuracy: 0.92 },
-  waiter: { unlockLevel: 3, hireCost: 200, dailyWage: 50, speed: 1.0, accuracy: 0.9 },
-  barista: { unlockLevel: 4, hireCost: 260, dailyWage: 65, speed: 1.05, accuracy: 0.94 },
-  cleaner: { unlockLevel: 5, hireCost: 150, dailyWage: 40, speed: 1.1, accuracy: 0.95 },
+  kasir: { label: 'Kasir', unlockLevel: 3, hireCost: 180, dailyWage: 45, speed: 1.0, accuracy: 0.92, apronColor: '#7A8B6F' },
+  waiter: { label: 'Waiter', unlockLevel: 3, hireCost: 200, dailyWage: 50, speed: 1.05, accuracy: 0.9, apronColor: '#C4663F' },
+  barista: { label: 'Barista', unlockLevel: 4, hireCost: 260, dailyWage: 65, speed: 1.05, accuracy: 0.94, apronColor: '#2B1D16' },
+  cleaner: { label: 'Cleaner', unlockLevel: 5, hireCost: 150, dailyWage: 40, speed: 1.1, accuracy: 0.95, apronColor: '#5F736B' },
 } as const;
+
+export type StaffRoleKey = keyof typeof STAFF_CONFIG;
+
+export const STAFF_AI_CONFIG = {
+  upgradeCostBase: 120,
+  upgradeCostStep: 80,
+  maxStaffLevel: 5,
+  staminaDrainWork: 2.2,
+  staminaRecoverRest: 10.0,
+  restThreshold: 18,
+  restResumeThreshold: 72,
+  moraleDropUnpaid: 22,
+  moraleGainPraise: 14,
+  moraleGainGreet: 6,
+  interactCooldownSec: 18,
+  stuckCheckIntervalSec: 1.4,
+  stuckMinMoveMeters: 0.08,
+  avoidanceRadius: 0.72,
+  lodDistance: 7.5,
+  workDuration: {
+    takeOrder: 1.8,
+    brewDrink: 3.4,
+    serve: 1.2,
+    cleanTable: 2.2,
+    washCup: 1.8,
+  },
+} as const;
+
+export interface StaffCandidateDef {
+  id: string;
+  name: string;
+  role: StaffRoleKey;
+  personality: string;
+  speedBonus: number;
+  accuracyBonus: number;
+  skinColor: string;
+  hairColor: string;
+  shirtColor: string;
+}
+
+export const STAFF_CANDIDATES: StaffCandidateDef[] = [
+  { id: 'cand-kasir-1', name: 'Dina', role: 'kasir', personality: 'Ramah & Teliti', speedBonus: 0.05, accuracyBonus: 0.03, skinColor: '#E5B893', hairColor: '#2B1D16', shirtColor: '#F3E9DC' },
+  { id: 'cand-kasir-2', name: 'Gilang', role: 'kasir', personality: 'Cepat Tanggap', speedBonus: 0.14, accuracyBonus: -0.02, skinColor: '#D4A17A', hairColor: '#1E1A18', shirtColor: '#EADCC9' },
+  { id: 'cand-waiter-1', name: 'Laras', role: 'waiter', personality: 'Gesit & Ceria', speedBonus: 0.12, accuracyBonus: 0.0, skinColor: '#ECC4A3', hairColor: '#462D1F', shirtColor: '#F3E9DC' },
+  { id: 'cand-waiter-2', name: 'Bayu', role: 'waiter', personality: 'Tenang & Rapi', speedBonus: 0.0, accuracyBonus: 0.05, skinColor: '#C38D67', hairColor: '#2B1D16', shirtColor: '#DFD0BC' },
+  { id: 'cand-barista-1', name: 'Kiki', role: 'barista', personality: 'Perfeksionis Latte', speedBonus: 0.04, accuracyBonus: 0.05, skinColor: '#E5B893', hairColor: '#5B3D2E', shirtColor: '#F3E9DC' },
+  { id: 'cand-barista-2', name: 'Reza', role: 'barista', personality: 'Energik Jam Sibuk', speedBonus: 0.16, accuracyBonus: 0.0, skinColor: '#D4A17A', hairColor: '#1E1A18', shirtColor: '#E2D3BE' },
+  { id: 'cand-cleaner-1', name: 'Sinta', role: 'cleaner', personality: 'Bersih & Cekatan', speedBonus: 0.1, accuracyBonus: 0.03, skinColor: '#C38D67', hairColor: '#2B1D16', shirtColor: '#F3E9DC' },
+  { id: 'cand-cleaner-2', name: 'Doni', role: 'cleaner', personality: 'Sabar & Tekun', speedBonus: 0.02, accuracyBonus: 0.05, skinColor: '#D4A17A', hairColor: '#462D1F', shirtColor: '#E8DAC6' },
+];
 
 export const ROOM_CONFIG = {
   width: 10.0, // Sumbu X: -5..+5

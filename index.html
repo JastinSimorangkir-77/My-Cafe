@@ -33,7 +33,10 @@
         </div>
 
         <div class="hud-cluster hud-actions">
-          <button type="button" id="btn-store-open" class="hud-btn hud-btn-store" title="Buka Store">
+          <button type="button" id="btn-staff-open" class="hud-btn" title="Karyawan (K)">
+            Staf
+          </button>
+          <button type="button" id="btn-store-open" class="hud-btn hud-btn-store" title="Buka Store (Q)">
             Store
           </button>
           <button type="button" id="btn-pos-open" class="hud-btn hud-btn-accent" title="Kasir, Stok & Hari">
@@ -208,6 +211,34 @@
       </div>
     </div>
 
+    <!-- Staff / Recruitment Board Modal -->
+    <div id="modal-staff" class="overlay-menu hidden">
+      <div class="menu-card store-modal">
+        <div class="store-header">
+          <div>
+            <div class="menu-badge">MANAJEMEN KARYAWAN</div>
+            <h2 class="modal-title" style="margin:0">Papan Lowongan & Tim</h2>
+          </div>
+          <button type="button" id="btn-staff-close" class="btn-secondary">Tutup</button>
+        </div>
+        <div id="staff-summary" class="staff-summary">Staf: 0 • Gaji Harian: $0</div>
+        <div class="store-tabs" id="staff-tabs">
+          <button type="button" data-tab="active" class="active">Karyawan Aktif</button>
+          <button type="button" data-tab="hire">Lowongan</button>
+        </div>
+        <div id="staff-list" class="staff-list"></div>
+      </div>
+    </div>
+
+    <!-- First-Hire Mini Cinematic Overlay -->
+    <div id="first-hire-overlay" class="first-hire-overlay hidden">
+      <div class="first-hire-card">
+        <div class="menu-badge">TIM BARU!</div>
+        <p id="first-hire-text" class="first-hire-text"></p>
+        <button type="button" id="btn-skip-first-hire" class="btn-secondary">Lewati</button>
+      </div>
+    </div>
+
     <!-- Warmer Oven Modal (3 Slots) -->
     <div id="modal-oven" class="overlay-menu hidden">
       <div class="menu-card modal-wide">
@@ -268,6 +299,7 @@
           <span><strong>Mouse</strong> Lihat</span>
           <span><strong>E</strong> Interaksi</span>
           <span><strong>Q</strong> Store</span>
+          <span><strong>K</strong> Staf</span>
           <span><strong>Tab</strong> Kategori</span>
           <span><strong>Esc</strong> Menu</span>
         </div>

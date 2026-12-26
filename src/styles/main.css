@@ -1504,6 +1504,97 @@ body,
   transition-duration: 0.01ms !important;
 }
 
+.staff-summary {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--coffee-mid);
+  margin-bottom: 10px;
+}
+
+.staff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.staff-card {
+  background: var(--cream-dim);
+  border: 2px solid var(--coffee-dark);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.staff-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.staff-meta {
+  font-size: 11.5px;
+  color: var(--coffee-mid);
+  margin-top: 2px;
+}
+
+.staff-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 11px;
+  font-weight: 800;
+  gap: 2px;
+}
+
+.staff-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.btn-xs {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.btn-xs.danger {
+  color: var(--terracotta-dark);
+}
+
+.first-hire-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(43, 29, 22, 0.58);
+  padding: 20px;
+}
+
+.first-hire-card {
+  background: var(--cream);
+  color: var(--coffee-dark);
+  border: 3px solid var(--coffee-dark);
+  border-radius: 18px;
+  padding: 22px 26px;
+  text-align: center;
+  box-shadow: 0 8px 0 var(--coffee-dark);
+  max-width: 380px;
+}
+
+.first-hire-text {
+  font-family: var(--font-display);
+  font-size: 19px;
+  margin: 10px 0 16px;
+}
+
 /* ==================== PORTRAIT GUARD ==================== */
 .rotate-overlay {
   display: none;

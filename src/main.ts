@@ -7,13 +7,16 @@ import {
   ECONOMY_CONFIG,
   RECIPES,
   ROOM_CONFIG,
+  STAFF_CONFIG,
   STORE_CATALOG,
   TIME_CONFIG,
   xpForNextLevel,
   type DrinkId,
   type QualityPreset,
+  type StaffCandidateDef,
   type StoreItemDef,
 } from './config/balance';
+import { TaskQueue } from './ai/TaskQueue';
 import { EconomySystem, type StockKey } from './core/EconomySystem';
 import { Engine } from './core/Engine';
 import { EventBus } from './core/EventBus';
@@ -46,12 +49,14 @@ import { PlayerController } from './player/PlayerController';
 import { HudUI } from './ui/HudUI';
 import { MobileControls } from './ui/MobileControls';
 import { OvenUI } from './ui/OvenUI';
+import { StaffUI } from './ui/StaffUI';
 import { StoreUI, type CartEntry } from './ui/StoreUI';
 import { buildCafeRoom } from './world/CafeRoom';
 import { CustomerManager } from './world/CustomerManager';
 import { OpeningCinematic } from './world/OpeningCinematic';
 import { PathfindingGrid } from './world/Pathfinding';
 import { buildStoreItemMesh } from './world/PlaceableFactory';
+import { StaffManager } from './world/StaffManager';
 
 const QUALITY_ORDER: QualityPreset[] = ['low', 'medium', 'high'];
 const INTRO_SEEN_KEY = 'my_cafe_intro_seen_v1';
@@ -63,12 +68,15 @@ class MyCafeApp {
   private readonly audio = new AudioManager();
   private readonly economy = new EconomySystem();
   private readonly orders = new OrderSystem();
+  private readonly taskQueue = new TaskQueue();
   private readonly saveSystem = new SaveSystem();
   private readonly oven = new WarmerOvenSystem();
   private readonly tutorial = new TutorialSystem();
   private readonly cinematic: OpeningCinematic;
   private readonly storeUI: StoreUI;
   private readonly ovenUI: OvenUI;
+  private readonly staffUI: StaffUI;
+  private readonly staff: StaffManager;
 
   private readonly engine: Engine;
   private readonly cafeRoom: ReturnType<typeof buildCafeRoom>;
@@ -111,8 +119,11 @@ class MyCafeApp {
   private ticketUiTimer = 0;
   private ovenSteamTimer = 0;
   private ovenUiTimer = 0;
+  private staffSyncTimer = 0;
   private slowMoTimer = 0;
   private reducedMotion = false;
+  private firstHireSeen = false;
+  private dirtyCupsWaitingSink = 0;
 
   // Store inventory & placed items
   private inventory: Record<string, number> = {};
@@ -233,6 +244,7 @@ class MyCafeApp {
           }
         },
         onInteractClick: () => this.performInteract(),
+        onOpenStaff: () => this.openStaffModal(),
         onOpenStore: () => this.openStoreModal(),
         onOpenPos: () => this.openPosModal(),
         onClosePos: () => this.closePosModal(),
@@ -289,6 +301,57 @@ class MyCafeApp {
       onDiscardSlot: (idx) => this.handleDiscardFromOven(idx),
     });
 
+    this.staff = new StaffManager(
+      this.pathfinder,
+      this.taskQueue,
+      {
+        register: { x: 1.02, z: -2.45 },
+        espresso: { x: -1.55, z: -2.45 },
+        sink: { x: -2.15, z: -3.05 },
+        restSpot: { x: 2.3, z: -2.75 },
+        pickup: { x: -0.08, z: -2.45 },
+        getTablePos: (tableId) => {
+          if (tableId === 'table-1') return { x: -2.75, z: 0.65 };
+          if (tableId === 'table-2') return { x: 2.75, z: 0.65 };
+          const placed = this.placedItems.find((p) => p.uid === tableId);
+          return placed ? { x: placed.x, z: placed.z - 0.8 } : { x: 0, z: 0 };
+        },
+      },
+      {
+        onCompleteTakeOrder: () => this.staffTakeOrder(),
+        onCompleteBrewDrink: (orderId) => this.staffBrewAndServe(orderId),
+        onCompleteServeDineIn: (orderId) => this.staffServeDineIn(orderId),
+        onCompleteCleanTable: (tableId) => this.staffCleanTable(tableId),
+        onCompleteWashCup: () => this.staffWashCup(),
+        onStaffXpGain: (amt, msg) => {
+          this.xp += amt;
+          this.hud.setLevel(this.level, this.xp / xpForNextLevel(this.level));
+          this.hud.showToast(msg);
+          this.persistSave();
+        },
+        onShowToast: (msg) => this.hud.showToast(msg),
+      }
+    );
+    this.engine.scene.add(this.staff.group);
+
+    this.staffUI = new StaffUI({
+      onClose: () => this.closeStaffModal(),
+      onHire: (cand) => this.handleHireStaff(cand),
+      onUpgrade: (id) => this.handleUpgradeStaff(id),
+      onFire: (id) => this.handleFireStaff(id),
+      onInteract: (id, act) => {
+        if (id === '__refresh__') {
+          this.refreshStaffModal();
+          return;
+        }
+        if (this.staff.interactWithStaff(id, act)) {
+          this.audio.playUiClick();
+          this.refreshStaffModal();
+        }
+      },
+      onUiSound: () => this.audio.playUiClick(),
+    });
+
     this.placeRotateBtn.addEventListener('click', () => this.rotatePlacement());
     this.placeStoreBtn.addEventListener('click', () => this.storeEditingItemToInventory());
     this.placeSellBtn.addEventListener('click', () => this.sellEditingItem());
@@ -315,9 +378,13 @@ class MyCafeApp {
     this.inventory = { ...saved.inventory };
     this.placedItems = [...saved.placedItems];
     this.reducedMotion = saved.reducedMotion;
+    this.firstHireSeen = saved.firstHireSeen;
     this.audio.applySettings(saved.audio);
     this.hud.setReducedMotion(this.reducedMotion);
     this.hud.syncAudioSliders(this.audio.getSettings());
+    if (saved.staff.length > 0) {
+      this.staff.loadFromSave(saved.staff);
+    }
 
     for (const p of this.placedItems) {
       const def = STORE_CATALOG.find((i) => i.id === p.itemId);
@@ -336,7 +403,7 @@ class MyCafeApp {
 
   private persistSave(): void {
     void this.saveSystem.save({
-      schemaVersion: 3,
+      schemaVersion: 4,
       savedAt: Date.now(),
       money: this.economy.money,
       loanDebt: this.economy.loanDebt,
@@ -349,6 +416,8 @@ class MyCafeApp {
       placedItems: [...this.placedItems],
       audio: this.audio.getSettings(),
       reducedMotion: this.reducedMotion,
+      staff: this.staff.getRecords(),
+      firstHireSeen: this.firstHireSeen,
     });
   }
 
@@ -364,6 +433,16 @@ class MyCafeApp {
           this.closeStoreModal();
         } else if (!this.isModalOpen && !this.placingItem) {
           this.openStoreModal();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyK' && !e.repeat && this.isPlaying) {
+        e.preventDefault();
+        if (this.staffUI.isVisible()) {
+          this.closeStaffModal();
+        } else if (!this.isModalOpen && !this.placingItem) {
+          this.openStaffModal();
         }
         return;
       }
@@ -480,6 +559,10 @@ class MyCafeApp {
       this.cancelPlacementMode();
       return;
     }
+    if (this.staffUI.isVisible()) {
+      this.closeStaffModal();
+      return;
+    }
     if (this.storeUI.isVisible()) {
       this.closeStoreModal();
       return;
@@ -504,6 +587,237 @@ class MyCafeApp {
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
     }
+  }
+
+  // ==================== KARYAWAN & AI ====================
+  private openStaffModal(): void {
+    this.audio.unlock();
+    this.isModalOpen = true;
+    this.player.setActive(false);
+    this.input.setActive(false);
+    this.mobileControls.setVisible(false);
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.staffUI.open();
+    this.refreshStaffModal();
+  }
+
+  private closeStaffModal(): void {
+    this.staffUI.close();
+    this.isModalOpen = false;
+    if (this.isPlaying) {
+      this.player.setActive(true);
+      this.input.setActive(true);
+      this.mobileControls.setVisible(this.isMobile);
+      if (!this.isMobile) this.requestDesktopPointerLock();
+    }
+  }
+
+  private refreshStaffModal(): void {
+    const hiredIds = new Set(this.staff.getRecords().map((r) => r.candidateId));
+    this.staffUI.render({
+      money: this.economy.money,
+      playerLevel: this.level,
+      actors: this.staff.getActorSnapshots(),
+      hiredCandidateIds: hiredIds,
+    });
+  }
+
+  private handleHireStaff(cand: StaffCandidateDef): void {
+    const roleCfg = STAFF_CONFIG[cand.role];
+    if (this.level < roleCfg.unlockLevel) {
+      this.audio.playError();
+      this.hud.showToast(`Peran ${roleCfg.label} terbuka di Level ${roleCfg.unlockLevel}.`);
+      return;
+    }
+    if (this.economy.money < roleCfg.hireCost) {
+      this.audio.playError();
+      this.hud.showToast(`Uang tidak cukup (butuh $${roleCfg.hireCost}).`);
+      return;
+    }
+    this.economy.money = Math.round((this.economy.money - roleCfg.hireCost) * 100) / 100;
+    this.hud.setMoney(this.economy.money);
+    this.audio.playCashRegister(this.cafeRoom.positions.register);
+    this.staff.hireCandidate(cand);
+    if (!this.firstHireSeen) {
+      this.firstHireSeen = true;
+      this.staffUI.showFirstHireWelcome(cand.name, roleCfg.label);
+    } else {
+      this.hud.showToast(`${cand.name} (${roleCfg.label}) mulai bekerja!`);
+    }
+    this.refreshStaffModal();
+    this.persistSave();
+  }
+
+  private handleUpgradeStaff(staffId: string): void {
+    const res = this.staff.upgradeStaff(staffId);
+    if (!res.ok) return;
+    if (this.economy.money < res.cost) {
+      this.audio.playError();
+      this.hud.showToast(`Uang tidak cukup (butuh $${res.cost}).`);
+      return;
+    }
+    this.economy.money = Math.round((this.economy.money - res.cost) * 100) / 100;
+    this.hud.setMoney(this.economy.money);
+    this.audio.playCashRegister();
+    this.hud.showToast(`Pelatihan selesai! Karyawan naik ke Lv ${res.newLevel}.`);
+    this.refreshStaffModal();
+    this.persistSave();
+  }
+
+  private handleFireStaff(staffId: string): void {
+    if (this.staff.fireStaff(staffId)) {
+      this.audio.playUiClick();
+      this.hud.showToast('Karyawan telah diberhentikan.');
+      this.refreshStaffModal();
+      this.persistSave();
+    }
+  }
+
+  private syncStaffTasks(): void {
+    // 1. Kasir: pesanan menunggu dicatat
+    const waiting = this.customers.getWaitingOrderCustomer();
+    if (waiting) {
+      this.taskQueue.upsertTask({
+        id: `take:${waiting.order.id}`,
+        type: 'take_order',
+        roleHint: 'kasir',
+        priority: 100,
+        targetId: waiting.order.id,
+        stationKey: 'register',
+      });
+    }
+
+    // 2. Barista: pesanan sudah dicatat namun belum diseduh
+    for (const o of this.orders.getActiveOrders()) {
+      if (o.status === 'dipesan' && !o.drinkServed) {
+        this.taskQueue.upsertTask({
+          id: `brew:${o.id}`,
+          type: 'brew_drink',
+          roleHint: 'barista',
+          priority: 85,
+          targetId: o.id,
+          stationKey: 'espresso',
+        });
+      }
+      if (o.type === 'dine_in' && o.status === 'siap' && !o.drinkServed && o.tableId) {
+        this.taskQueue.upsertTask({
+          id: `serve:${o.id}`,
+          type: 'serve_dine_in',
+          roleHint: 'waiter',
+          priority: 92,
+          targetId: o.id,
+          stationKey: `table:${o.tableId}`,
+        });
+      }
+    }
+
+    // 3. Cleaner: meja kotor & gelas kotor di wastafel
+    for (const [tableId, st] of this.tableCupState.entries()) {
+      if (st === 'dirty') {
+        this.taskQueue.upsertTask({
+          id: `clean:${tableId}`,
+          type: 'clean_table',
+          roleHint: 'cleaner',
+          priority: 70,
+          targetId: tableId,
+          stationKey: `table:${tableId}`,
+        });
+      }
+    }
+    if (this.dirtyCupsWaitingSink > 0) {
+      this.taskQueue.upsertTask({
+        id: 'wash:sink',
+        type: 'wash_cup',
+        roleHint: 'cleaner',
+        priority: 65,
+        targetId: 'sink',
+        stationKey: 'sink',
+      });
+    }
+  }
+
+  private staffTakeOrder(): boolean {
+    const waiting = this.customers.getWaitingOrderCustomer();
+    if (!waiting) return false;
+    this.customers.confirmOrderTaken(waiting.customerId);
+    this.audio.playCashRegister(this.cafeRoom.positions.register);
+    this.hud.showToast(`Kasir mencatat pesanan ${waiting.order.customerName}.`);
+    return true;
+  }
+
+  private staffBrewAndServe(orderId: string): boolean {
+    const order = this.orders.getOrder(orderId);
+    if (!order || order.drinkServed || order.status === 'selesai' || order.status === 'batal') return false;
+
+    // Barista cek oven penghangat lebih dulu untuk minuman yang cocok!
+    let quality: BrewQuality = 'perfect';
+    let fromOven = false;
+    const matchSlotIdx = this.oven.slots.findIndex(
+      (s) =>
+        s.occupied &&
+        !s.expired &&
+        s.drink === order.drink &&
+        s.takeaway === (order.type === 'takeaway')
+    );
+    if (matchSlotIdx !== -1) {
+      const taken = this.oven.takeSlot(matchSlotIdx);
+      if (taken && taken.quality) quality = taken.quality;
+      fromOven = true;
+    } else {
+      if (this.economy.stock.beans <= 0) return false;
+      this.economy.stock.beans -= 1;
+      if (order.drink === 'americano' && this.economy.stock.water > 0) {
+        this.economy.stock.water -= 1;
+      }
+      if (order.type === 'takeaway' && this.economy.stock.cupTakeaway > 0) {
+        this.economy.stock.cupTakeaway -= 1;
+      }
+    }
+
+    order.brewQuality = quality;
+    this.audio.playEspressoSteam(this.cafeRoom.positions.espresso, 0.7);
+    if (order.type === 'takeaway') {
+      order.drinkServed = true;
+      order.snackServed = true;
+      const tip = Math.round((BREW_TIMING.tipBonus[quality] + 1.0) * 10) / 10;
+      this.customers.serveTakeaway(order.customerId);
+      this.completePayment(order.price, tip, order.drink, order.customerName, this.cafeRoom.positions.register, order.id);
+      if (fromOven) this.hud.showToast(`Barista mengambil ${order.drink} hangat dari Oven!`);
+    } else {
+      this.orders.transition(order.id, 'siap');
+    }
+    return true;
+  }
+
+  private staffServeDineIn(orderId: string): boolean {
+    const order = this.orders.getOrder(orderId);
+    if (!order || order.drinkServed || !order.tableId) return false;
+    order.drinkServed = true;
+    order.snackServed = true;
+    order.tip = Math.round((BREW_TIMING.tipBonus[order.brewQuality ?? 'perfect'] + 1.0) * 10) / 10;
+    this.tableCupState.set(order.tableId, 'drinking');
+    this.cafeRoom.setTableVisualCup(order.tableId, 'coffee');
+    this.customers.serveDineIn(order.tableId, order.id);
+    return true;
+  }
+
+  private staffCleanTable(tableId: string): boolean {
+    if (this.tableCupState.get(tableId) !== 'dirty') return false;
+    this.tableCupState.set(tableId, 'none');
+    this.cafeRoom.setTableVisualCup(tableId, 'none');
+    this.dirtyCupsWaitingSink += 1;
+    this.audio.playCupClink();
+    return true;
+  }
+
+  private staffWashCup(): boolean {
+    if (this.dirtyCupsWaitingSink <= 0) return false;
+    this.dirtyCupsWaitingSink -= 1;
+    this.economy.stock.cupCeramic += 1;
+    this.audio.playEspressoSteam(this.cafeRoom.positions.sink, 0.5);
+    return true;
   }
 
   private openStoreModal(): void {
@@ -909,16 +1223,23 @@ class MyCafeApp {
       document.exitPointerLock?.();
     }
     this.hud.setPosModalVisible(false);
-    const report = this.economy.closeDay(this.rating);
+    const totalWages = this.staff.getTotalDailyWages();
+    const report = this.economy.closeDay(this.rating, totalWages);
+    if (report.unpaidWagesToDebt > 0) {
+      this.staff.applyUnpaidWagePenalty();
+      this.hud.showToast(`Gaji kurang $${report.unpaidWagesToDebt.toFixed(0)} — masuk utang & moral staf turun.`);
+    }
     this.hud.setMoney(this.economy.money);
     this.hud.setDayPhase(this.economy.day, this.economy.phase);
     this.hud.showDailyReport(report);
+    this.persistSave();
   }
 
   private startNextDay(): void {
     this.hud.hideDailyReport();
     this.economy.advanceNextDay();
     this.orders.clearAll();
+    this.taskQueue.clearAll();
     this.customers.clearAll();
     this.tableCupState.set('table-1', 'none');
     this.tableCupState.set('table-2', 'none');
@@ -1107,6 +1428,8 @@ class MyCafeApp {
   private handleRegister(ctx: InteractContext, pos: THREE.Vector3): void {
     const waiting = this.customers.getWaitingOrderCustomer();
     if (waiting) {
+      const prevActor = this.taskQueue.forceReleaseByTarget(waiting.order.id);
+      if (prevActor) this.staff.cancelActorTaskById(prevActor);
       this.customers.confirmOrderTaken(waiting.customerId);
       ctx.playHandAction();
       ctx.triggerHaptic(18);
@@ -1463,6 +1786,13 @@ class MyCafeApp {
         }
 
         this.customers.update(dt, this.economy.phase === 'open', this.gameHour, this.level, this.player.position);
+
+        this.staffSyncTimer -= dt;
+        if (this.staffSyncTimer <= 0 && this.economy.phase === 'open') {
+          this.syncStaffTasks();
+          this.staffSyncTimer = 0.5;
+        }
+        this.staff.update(dt, this.economy.phase === 'open', this.player.position);
 
         const target = this.placingItem
           ? null

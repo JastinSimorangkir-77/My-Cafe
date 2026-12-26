@@ -12,6 +12,8 @@ export interface DailyReport {
   tips: number;
   stockCost: number;
   wasteCost: number;
+  wages: number;
+  unpaidWagesToDebt: number;
   loanRepaid: number;
   rent: number;
   netProfit: number;
@@ -46,16 +48,29 @@ export class EconomySystem {
     this.phase = 'open';
   }
 
-  public closeDay(currentRating: number): DailyReport {
+  public closeDay(currentRating: number, totalWages = 0): DailyReport {
     this.phase = 'closed';
     const rent = ECONOMY_CONFIG.dailyRent;
-    this.money = Math.max(0, this.money - rent);
+    let unpaidWagesToDebt = 0;
+
+    if (totalWages > 0) {
+      if (this.money >= totalWages) {
+        this.money = Math.round((this.money - totalWages) * 100) / 100;
+      } else {
+        unpaidWagesToDebt = Math.round((totalWages - this.money) * 100) / 100;
+        this.money = 0;
+        this.loanDebt = Math.round((this.loanDebt + unpaidWagesToDebt) * 100) / 100;
+      }
+    }
+
+    this.money = Math.max(0, Math.round((this.money - rent) * 100) / 100);
 
     const netProfit =
       this.dailySales +
       this.dailyTips -
       this.dailyStockCost -
       this.dailyWasteCost -
+      totalWages -
       this.dailyLoanRepaid -
       rent;
 
@@ -67,6 +82,8 @@ export class EconomySystem {
       tips: this.dailyTips,
       stockCost: this.dailyStockCost,
       wasteCost: this.dailyWasteCost,
+      wages: totalWages,
+      unpaidWagesToDebt,
       loanRepaid: this.dailyLoanRepaid,
       rent,
       netProfit,

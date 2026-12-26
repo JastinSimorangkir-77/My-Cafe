@@ -1,3 +1,4 @@
+import type { StaffRoleKey } from '../config/balance';
 import type { StockKey } from './EconomySystem';
 
 export interface PlacedItemSave {
@@ -9,12 +10,29 @@ export interface PlacedItemSave {
 }
 
 export interface AudioSettingsSave {
-  master: number; // 0..1
+  master: number;
   music: number;
   sfx: number;
   ambient: number;
   ui: number;
   muted: boolean;
+}
+
+export interface StaffSaveRecord {
+  id: string;
+  candidateId: string;
+  name: string;
+  role: StaffRoleKey;
+  personality: string;
+  level: number;
+  speed: number;
+  accuracy: number;
+  dailyWage: number;
+  morale: number;
+  stamina: number;
+  skinColor: string;
+  hairColor: string;
+  shirtColor: string;
 }
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettingsSave = {
@@ -26,8 +44,8 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettingsSave = {
   muted: false,
 };
 
-export interface SaveDataV3 {
-  schemaVersion: 3;
+export interface SaveDataV4 {
+  schemaVersion: 4;
   savedAt: number;
   money: number;
   loanDebt: number;
@@ -40,6 +58,8 @@ export interface SaveDataV3 {
   placedItems: PlacedItemSave[];
   audio: AudioSettingsSave;
   reducedMotion: boolean;
+  staff: StaffSaveRecord[];
+  firstHireSeen: boolean;
 }
 
 const DB_NAME = 'my_cafe_db';
@@ -48,7 +68,7 @@ const STORE_NAME = 'game_save';
 const SAVE_KEY = 'primary_slot';
 
 /**
- * IndexedDB SaveSystem dengan migrasi otomatis v1/v2 -> v3 agar save lama tidak pernah hilang.
+ * IndexedDB SaveSystem dengan migrasi otomatis v1/v2/v3 -> v4 agar save lama tidak pernah hilang.
  */
 export class SaveSystem {
   private db: IDBDatabase | null = null;
@@ -71,26 +91,14 @@ export class SaveSystem {
     });
   }
 
-  private migrate(raw: unknown): SaveDataV3 | null {
+  private migrate(raw: unknown): SaveDataV4 | null {
     if (!raw || typeof raw !== 'object') return null;
     const obj = raw as Record<string, unknown>;
     const version = Number(obj.schemaVersion ?? 1);
 
-    if (version === 3) {
-      return {
-        ...(obj as unknown as SaveDataV3),
-        audio: {
-          ...DEFAULT_AUDIO_SETTINGS,
-          ...((obj.audio as Partial<AudioSettingsSave>) ?? {}),
-        },
-        reducedMotion: Boolean(obj.reducedMotion),
-      };
-    }
-
-    // Migrasi aman dari v2 atau v1 ke v3
     const stockRaw = (obj.stock as Partial<Record<StockKey, number>>) ?? {};
-    return {
-      schemaVersion: 3,
+    const base: SaveDataV4 = {
+      schemaVersion: 4,
       savedAt: Number(obj.savedAt ?? Date.now()),
       money: Number(obj.money ?? 500),
       loanDebt: Number(obj.loanDebt ?? 0),
@@ -107,20 +115,24 @@ export class SaveSystem {
       },
       inventory: { ...((obj.inventory as Record<string, number>) ?? {}) },
       placedItems: Array.isArray(obj.placedItems) ? (obj.placedItems as PlacedItemSave[]) : [],
-      audio: { ...DEFAULT_AUDIO_SETTINGS },
-      reducedMotion: false,
+      audio: {
+        ...DEFAULT_AUDIO_SETTINGS,
+        ...((obj.audio as Partial<AudioSettingsSave>) ?? {}),
+      },
+      reducedMotion: Boolean(obj.reducedMotion),
+      staff: version >= 4 && Array.isArray(obj.staff) ? (obj.staff as StaffSaveRecord[]) : [],
+      firstHireSeen: version >= 4 ? Boolean(obj.firstHireSeen) : false,
     };
+    return base;
   }
 
-  public async load(): Promise<SaveDataV3 | null> {
+  public async load(): Promise<SaveDataV4 | null> {
     if (!this.db) return null;
     return new Promise((resolve) => {
       try {
         const tx = this.db!.transaction(STORE_NAME, 'readonly');
         const req = tx.objectStore(STORE_NAME).get(SAVE_KEY);
-        req.onsuccess = () => {
-          resolve(this.migrate(req.result));
-        };
+        req.onsuccess = () => resolve(this.migrate(req.result));
         req.onerror = () => resolve(null);
       } catch {
         resolve(null);
@@ -128,7 +140,7 @@ export class SaveSystem {
     });
   }
 
-  public async save(data: SaveDataV3): Promise<boolean> {
+  public async save(data: SaveDataV4): Promise<boolean> {
     if (!this.db) return false;
     return new Promise((resolve) => {
       try {

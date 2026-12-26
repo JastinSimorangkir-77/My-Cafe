@@ -19,6 +19,7 @@ export interface HudCallbacks {
   onToggleAudio: () => void;
   onCloseLevelUp: () => void;
   onInteractClick: () => void;
+  onOpenStaff: () => void;
   onOpenStore: () => void;
   onOpenPos: () => void;
   onClosePos: () => void;
@@ -52,6 +53,7 @@ export class HudUI {
   private readonly replayStoryBtn = document.getElementById('btn-replay-story')!;
   private readonly replayTutorialBtn = document.getElementById('btn-replay-tutorial')!;
   private readonly pauseBtn = document.getElementById('btn-pause')!;
+  private readonly staffOpenBtn = document.getElementById('btn-staff-open')!;
   private readonly storeOpenBtn = document.getElementById('btn-store-open')!;
   private readonly posOpenBtn = document.getElementById('btn-pos-open')!;
   private readonly qualityBtn = document.getElementById('btn-quality')!;
@@ -92,6 +94,7 @@ export class HudUI {
     this.replayStoryBtn.addEventListener('click', () => callbacks.onReplayStory());
     this.replayTutorialBtn.addEventListener('click', () => callbacks.onReplayTutorial());
     this.pauseBtn.addEventListener('click', () => callbacks.onPauseClick());
+    this.staffOpenBtn.addEventListener('click', () => callbacks.onOpenStaff());
     this.storeOpenBtn.addEventListener('click', () => callbacks.onOpenStore());
     this.posOpenBtn.addEventListener('click', () => callbacks.onOpenPos());
     this.posCloseBtn.addEventListener('click', () => callbacks.onClosePos());
@@ -179,6 +182,10 @@ export class HudUI {
       ['Tip Pelanggan', `+$${report.tips.toFixed(2)}`],
       ['Biaya Restock', `-$${report.stockCost.toFixed(2)}`],
       ['Kerugian Salah Item', `-$${report.wasteCost.toFixed(2)}`],
+      ['Gaji Karyawan', `-$${report.wages.toFixed(2)}`],
+      ...(report.unpaidWagesToDebt > 0
+        ? ([['Gaji Masuk Utang', `$${report.unpaidWagesToDebt.toFixed(2)}`]] as Array<[string, string]>)
+        : []),
       ['Cicilan Pinjaman', `-$${report.loanRepaid.toFixed(2)}`],
       ['Sewa Harian', `-$${report.rent.toFixed(2)}`],
       ['Laba Bersih', `${report.netProfit >= 0 ? '+' : ''}$${report.netProfit.toFixed(2)}`, true],

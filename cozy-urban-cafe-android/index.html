@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#2B1D16" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <title>Cozy Urban Cafe</title>
+    <style>
+      :root {
+        --coffee: #2b1d16;
+        --cream: #f3e9dc;
+        --terracotta: #c4663f;
+        --sage: #7a8b6f;
+      }
+      * {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body,
+      #app {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--coffee);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        touch-action: none;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+      .hud {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        padding:
+          max(12px, env(safe-area-inset-top))
+          max(14px, env(safe-area-inset-right))
+          max(12px, env(safe-area-inset-bottom))
+          max(14px, env(safe-area-inset-left));
+        z-index: 10;
+      }
+      .hud-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .pill {
+        background: rgba(43, 29, 22, 0.78);
+        color: var(--cream);
+        border: 2px solid rgba(243, 233, 220, 0.5);
+        border-radius: 99px;
+        padding: 6px 14px;
+        font-size: 13px;
+        font-weight: 700;
+        backdrop-filter: blur(6px);
+      }
+      .pill-money {
+        background: var(--terracotta);
+        border-color: var(--cream);
+      }
+      .toast {
+        position: fixed;
+        top: max(58px, calc(env(safe-area-inset-top) + 46px));
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(43, 29, 22, 0.9);
+        color: var(--cream);
+        border: 2px solid var(--terracotta);
+        border-radius: 10px;
+        padding: 7px 14px;
+        font-size: 13px;
+        font-weight: 700;
+        opacity: 0;
+        transition: opacity 0.25s ease;
+      }
+      .toast.show {
+        opacity: 1;
+      }
+      .reticle {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--cream);
+        border: 2px solid var(--coffee);
+        transform: translate(-50%, -50%);
+      }
+      .controls {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 15;
+      }
+      .joy-base {
+        position: fixed;
+        left: max(26px, env(safe-area-inset-left));
+        bottom: max(26px, env(safe-area-inset-bottom));
+        width: 112px;
+        height: 112px;
+        border-radius: 50%;
+        background: rgba(243, 233, 220, 0.18);
+        border: 2px solid rgba(243, 233, 220, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .joy-thumb {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: var(--cream);
+        border: 2px solid var(--coffee);
+        transform: translate(0, 0);
+        will-change: transform;
+      }
+      .btn-action {
+        position: fixed;
+        right: max(26px, env(safe-area-inset-right));
+        bottom: max(36px, env(safe-area-inset-bottom));
+        pointer-events: auto;
+        background: var(--terracotta);
+        color: var(--cream);
+        border: 2.5px solid var(--cream);
+        border-radius: 16px;
+        padding: 14px 22px;
+        font-size: 14px;
+        font-weight: 800;
+        box-shadow: 0 5px 0 var(--coffee);
+      }
+      .btn-action:active {
+        transform: translateY(2px) scale(0.96);
+      }
+      .rotate-guard {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        background: var(--coffee);
+        color: var(--cream);
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px;
+      }
+      @media (orientation: portrait) and (max-width: 900px) {
+        .rotate-guard {
+          display: flex;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <div class="hud">
+        <div class="hud-top">
+          <div class="pill pill-money" id="hud-money">$120</div>
+          <div class="pill" id="hud-order">Siap melayani perempatan</div>
+          <div class="pill" id="hud-holding">Tangan kosong</div>
+        </div>
+        <div class="toast" id="hud-toast"></div>
+        <div class="reticle"></div>
+      </div>
+
+      <div class="controls" id="touch-ui">
+        <div class="joy-base" id="joy-base">
+          <div class="joy-thumb" id="joy-thumb"></div>
+        </div>
+        <button type="button" class="btn-action" id="btn-interact">Serve / Ambil</button>
+      </div>
+
+      <div class="rotate-guard">
+        <div>
+          <h2>Putar Perangkat</h2>
+          <p>Gunakan mode lanskap untuk bermain Cozy Urban Cafe.</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

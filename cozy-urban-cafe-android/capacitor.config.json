@@ -1,0 +1,8 @@
+{
+  "appId": "com.mycafe.cozyurban",
+  "appName": "Cozy Urban Cafe",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

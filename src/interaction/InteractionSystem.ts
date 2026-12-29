@@ -31,6 +31,7 @@ export class InteractionSystem {
   }
 
   public register(item: Interactable): void {
+    this.unregister(item.id);
     this.interactables.push(item);
     item.object.traverse((child) => {
       if (child instanceof THREE.Mesh) {
@@ -38,6 +39,25 @@ export class InteractionSystem {
         this.raycastMeshes.push(child);
       }
     });
+  }
+
+  /** Menghapus objek dari raycast agar tidak meninggalkan referensi basi / memory leak */
+  public unregister(id: string): void {
+    const idx = this.interactables.findIndex((i) => i.id === id);
+    if (idx === -1) return;
+    const item = this.interactables[idx];
+    if (this.currentTarget?.interactable.id === id) {
+      this.clearHighlight();
+      this.currentTarget = null;
+    }
+    item.object.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        this.meshToInteractable.delete(child);
+        const mIdx = this.raycastMeshes.indexOf(child);
+        if (mIdx !== -1) this.raycastMeshes.splice(mIdx, 1);
+      }
+    });
+    this.interactables.splice(idx, 1);
   }
 
   public update(camera: THREE.Camera, holding: HeldItemType, dt: number): InteractionTarget | null {

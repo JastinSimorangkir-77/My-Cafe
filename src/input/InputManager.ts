@@ -9,6 +9,7 @@ export interface MovementInput {
 export interface InputManagerCallbacks {
   onMouseLook: (deltaX: number, deltaY: number) => void;
   onInteract: () => void;
+  onJump: () => void;
   onPause: () => void;
 }
 
@@ -66,6 +67,9 @@ export class InputManager {
 
       if (e.code === 'KeyE' && this.active && !e.repeat) {
         this.callbacks.onInteract();
+      } else if (e.code === 'Space' && this.active && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onJump();
       } else if (e.code === 'Escape' && this.active && !e.repeat) {
         this.callbacks.onPause();
       }

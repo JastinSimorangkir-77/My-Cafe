@@ -358,15 +358,22 @@ export class HudUI {
     }
   }
 
-  public updateOrders(orders: ActiveOrder[]): void {
+  public updateOrders(
+    orders: ActiveOrder[],
+    customNames?: { espresso: string; americano: string; croissant: string }
+  ): void {
     const visible = orders.slice(0, 4);
     const activeIds = new Set(visible.map((o) => o.id));
 
     for (const o of visible) {
       if (this.closingTicketIds.has(o.id)) continue;
       const ratio = Math.max(0, Math.min(100, (o.patienceLeft / o.patienceMax) * 100));
-      const drinkName = o.drink === 'espresso' ? 'Espresso' : 'Americano';
-      const snackPart = o.wantsSnack ? (o.snackServed ? ' + Croissant ✓' : ' + Croissant') : '';
+      const drinkName =
+        o.drink === 'espresso'
+          ? customNames?.espresso ?? 'Espresso'
+          : customNames?.americano ?? 'Americano';
+      const snackLabel = customNames?.croissant ?? 'Croissant';
+      const snackPart = o.wantsSnack ? (o.snackServed ? ` + ${snackLabel} ✓` : ` + ${snackLabel}`) : '';
       const secs = Math.max(0, Math.ceil(o.patienceLeft));
       const mm = Math.floor(secs / 60);
       const ss = String(secs % 60).padStart(2, '0');

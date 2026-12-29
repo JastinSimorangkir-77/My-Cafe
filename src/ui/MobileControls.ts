@@ -13,6 +13,7 @@ export interface MobileControlCallbacks {
   onMove: (x: number, z: number) => void;
   onLook: (x: number, y: number) => void;
   onSprint: (active: boolean) => void;
+  onJump: () => void;
   onInteract: () => void;
 }
 
@@ -28,6 +29,7 @@ export class MobileControls {
   private readonly rightBase = document.getElementById('stick-right-base')!;
   private readonly interactBtn = document.getElementById('mobile-interact-btn')!;
   private readonly sprintBtn = document.getElementById('mobile-sprint-btn')!;
+  private readonly jumpBtn = document.getElementById('mobile-jump-btn');
 
   private readonly callbacks: MobileControlCallbacks;
   private sprintActive = false;
@@ -72,6 +74,12 @@ export class MobileControls {
       this.sprintActive = !this.sprintActive;
       this.sprintBtn.classList.toggle('active', this.sprintActive);
       this.callbacks.onSprint(this.sprintActive);
+    });
+
+    this.jumpBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onJump();
     });
   }
 

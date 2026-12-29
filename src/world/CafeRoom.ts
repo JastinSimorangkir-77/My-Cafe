@@ -65,6 +65,7 @@ export interface CafeRoomBuildResult {
   pulseDoorOpenForNpc: () => void;
   setOvenDoorOpen: (open: boolean) => void;
   updateOvenVisuals: (tempRatio: number, occupied: boolean[]) => void;
+  setBlackout: (active: boolean) => void;
   addPlacedDecor: (
     uid: string,
     mesh: THREE.Group,
@@ -74,7 +75,8 @@ export interface CafeRoomBuildResult {
     sizeX: number,
     sizeZ: number,
     isTable: boolean,
-    animateDrop?: boolean
+    animateDrop?: boolean,
+    onEditPlaced?: () => void
   ) => void;
   removePlacedDecor: (uid: string) => void;
 }
@@ -773,6 +775,7 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
   let ovenDoorTarget = 0;
   let ovenDoorAngle = 0;
   let ovenDoorVel = 0;
+  let blackoutActive = false;
   const ovenWorldPos = new THREE.Vector3(1.75, backBarH + 0.3, backBarZ + 0.28);
 
   interactables.push({
@@ -1052,7 +1055,8 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     sizeX: number,
     sizeZ: number,
     isTable: boolean,
-    animateDrop = false
+    animateDrop = false,
+    onEditPlaced?: () => void
   ) => {
     mesh.position.set(x, animateDrop ? 0.45 : 0, z);
     mesh.rotation.y = rotY;
@@ -1081,9 +1085,25 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
           const st = hooks.getTableCupState(uid);
           if (st === 'dirty' && holding === 'none') return 'Bersihkan';
           if (hooks.canServeTable(uid, holding)) return 'Sajikan';
+          if (holding === 'none' && onEditPlaced) return 'Sentuh';
           return 'Sentuh';
         },
-        interact: (ctx) => hooks.onTableInteract(uid, ctx, new THREE.Vector3(x, 0.9, z)),
+        interact: (ctx) => {
+          const st = hooks.getTableCupState(uid);
+          if (st === 'none' && ctx.holding === 'none' && !hooks.canServeTable(uid, ctx.holding) && onEditPlaced) {
+            onEditPlaced();
+            return;
+          }
+          hooks.onTableInteract(uid, ctx, new THREE.Vector3(x, 0.9, z));
+        },
+      });
+    } else if (onEditPlaced) {
+      interactables.push({
+        id: uid,
+        label: 'Furnitur / Dekor',
+        object: mesh,
+        getVerb: (holding) => (holding === 'none' ? 'Sentuh' : null),
+        interact: () => onEditPlaced(),
       });
     }
   };
@@ -1185,7 +1205,12 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     }
 
     // Dynamic lighting: pagi keemasan (8-10), siang netral (11-16), sore jingga (16.5-21)
-    if (gameHour < 10.5) {
+    if (blackoutActive) {
+      warmBarLight.intensity = THREE.MathUtils.lerp(warmBarLight.intensity, 0.45, Math.min(1, dt * 6));
+      warmSeatingLight.intensity = THREE.MathUtils.lerp(warmSeatingLight.intensity, 0.35, Math.min(1, dt * 6));
+      pendantBulbs.forEach((b) => (b.emissiveIntensity = 0.08));
+      sunLight.intensity = Math.min(sunLight.intensity, 0.45);
+    } else if (gameHour < 10.5) {
       const tMorning = Math.max(0, (gameHour - 8) / 2.5);
       sunLight.color.set('#FFD4A1').lerp(new THREE.Color('#FFF2DF'), tMorning);
       sunLight.intensity = 1.45 + tMorning * 0.35;
@@ -1221,6 +1246,9 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
     pulseDoorOpenForNpc,
     setOvenDoorOpen,
     updateOvenVisuals,
+    setBlackout: (active: boolean) => {
+      blackoutActive = active;
+    },
     addPlacedDecor,
     removePlacedDecor,
   };

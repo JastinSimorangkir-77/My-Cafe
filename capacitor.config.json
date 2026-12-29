@@ -1,0 +1,8 @@
+{
+  "appId": "com.mycafe.game",
+  "appName": "My Cafe",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

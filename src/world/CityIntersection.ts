@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PALETTE, ROOM_CONFIG } from '../config/balance';
 import type { Collider2D } from './CafeRoom';
+import type { Interactable } from '../interaction/Interactable';
 import { createContactShadowTexture } from './ProceduralTextures';
 
 type LightPhase = 'ns_green' | 'ns_yellow' | 'ew_green' | 'ew_yellow';
@@ -43,6 +44,10 @@ interface PedestrianAgent {
  */
 export class CityIntersection {
   public readonly group = new THREE.Group();
+  public readonly interactables: Interactable[] = [];
+  public onBenchSit: ((seatPos: THREE.Vector3) => void) | null = null;
+  public onGreetCitizen: ((msg: string) => void) | null = null;
+  public onToggleOpenSign: (() => void) | null = null;
 
   private phase: LightPhase = 'ew_green';
   private phaseTimer = 0;
@@ -525,13 +530,39 @@ export class CityIntersection {
       this.group.add(bollard);
     }
 
-    // Bangku & planter box depan kafe
+    // Bangku & planter box depan kafe (interaktif: duduk di bangku)
     const bench = new THREE.Mesh(
       new THREE.BoxGeometry(1.5, 0.45, 0.5),
       new THREE.MeshStandardMaterial({ color: PALETTE.woodWarm, roughness: 0.78 })
     );
     bench.position.set(-1.9, 0.22, ROOM_CONFIG.depth / 2 + 5.2);
     this.group.add(bench);
+    this.interactables.push({
+      id: 'outdoor-bench',
+      label: 'Bangku Trotoar',
+      object: bench,
+      getVerb: () => 'Sentuh',
+      interact: () => {
+        this.onBenchSit?.(new THREE.Vector3(-1.9, 0, ROOM_CONFIG.depth / 2 + 5.2));
+      },
+    });
+
+    // Papan Buka/Tutup di samping pintu kafe
+    const openSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.6, 0.08),
+      new THREE.MeshStandardMaterial({ color: PALETTE.sage, roughness: 0.55 })
+    );
+    openSign.position.set(1.15, 1.35, ROOM_CONFIG.depth / 2 + 0.35);
+    this.group.add(openSign);
+    this.interactables.push({
+      id: 'outdoor-open-sign',
+      label: 'Tanda Buka/Tutup',
+      object: openSign,
+      getVerb: () => 'Sentuh',
+      interact: () => {
+        this.onToggleOpenSign?.();
+      },
+    });
 
     const hydrant = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.17, 0.62, 8),
@@ -785,6 +816,17 @@ export class CityIntersection {
       root.position.set(-20 + i * 10, 0, zLine);
       root.rotation.y = dir === 1 ? Math.PI / 2 : -Math.PI / 2;
       this.group.add(root);
+
+      const citizenNames = ['Pak Adi', 'Bu Tuti', 'Riko', 'Dina', 'Mas Hendra'];
+      this.interactables.push({
+        id: `citizen-${i}`,
+        label: citizenNames[i % citizenNames.length],
+        object: root,
+        getVerb: () => 'Sentuh',
+        interact: () => {
+          this.onGreetCitizen?.(`${citizenNames[i % citizenNames.length]}: “Halo! Semangat ya buka kafenya!”`);
+        },
+      });
 
       this.pedestrians.push({
         mesh: root,

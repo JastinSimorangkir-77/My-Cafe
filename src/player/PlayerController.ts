@@ -25,11 +25,42 @@ export class PlayerController {
   private prevYaw = 0;
   private shakeTimer = 0;
   private shakeIntensity = 0;
+  private verticalVelocity = 0;
+  private jumpOffset = 0;
+  private seated = false;
+  private seatTargetY = PLAYER_CONFIG.eyeHeight;
   private active = false;
 
   constructor(camera: THREE.PerspectiveCamera) {
     this.camera = camera;
     this.syncCamera(0, 0, 0, 0);
+  }
+
+  public jump(): void {
+    if (this.seated) {
+      this.setSeated(false);
+      return;
+    }
+    if (!this.active || this.jumpOffset > 0.02) return;
+    this.verticalVelocity = 4.6;
+  }
+
+  public setSeated(seated: boolean, seatPos?: THREE.Vector3): void {
+    this.seated = seated;
+    if (seated && seatPos) {
+      this.position.x = seatPos.x;
+      this.position.z = seatPos.z;
+      this.seatTargetY = 1.08;
+      this.jumpOffset = 0;
+      this.verticalVelocity = 0;
+      this.velocity.set(0, 0, 0);
+    } else {
+      this.seatTargetY = PLAYER_CONFIG.eyeHeight;
+    }
+  }
+
+  public isSeated(): boolean {
+    return this.seated;
   }
 
   public triggerMicroShake(intensity = 0.014, duration = 0.32): void {
@@ -76,6 +107,22 @@ export class PlayerController {
         -PLAYER_CONFIG.pitchLimit,
         PLAYER_CONFIG.pitchLimit
       );
+    }
+
+    // Update tinggi duduk & fisika lompat halus
+    this.position.y = THREE.MathUtils.lerp(this.position.y, this.seatTargetY, Math.min(1, dt * 8));
+    if (!this.seated && (this.jumpOffset > 0 || this.verticalVelocity > 0)) {
+      this.verticalVelocity -= 13.5 * dt;
+      this.jumpOffset += this.verticalVelocity * dt;
+      if (this.jumpOffset <= 0) {
+        this.jumpOffset = 0;
+        this.verticalVelocity = 0;
+      }
+    }
+
+    if (this.seated) {
+      this.syncCamera(0, 0, 0, 0);
+      return { speedRatio: 0, sprinting: false };
     }
 
     const { moveX, moveZ, sprint } = input;
@@ -212,7 +259,7 @@ export class PlayerController {
   private syncCamera(bobY: number, roll: number, shakeX: number, shakeY: number): void {
     this.camera.position.set(
       this.position.x + shakeX,
-      this.position.y + bobY + shakeY,
+      this.position.y + this.jumpOffset + bobY + shakeY,
       this.position.z
     );
     this.camera.rotation.set(this.pitch, this.yaw, roll, 'YXZ');

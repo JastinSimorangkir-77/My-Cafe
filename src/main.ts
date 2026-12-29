@@ -62,6 +62,7 @@ import { StoreUI, type CartEntry } from './ui/StoreUI';
 import { buildCafeRoom } from './world/CafeRoom';
 import { CityIntersection } from './world/CityIntersection';
 import { CustomerManager } from './world/CustomerManager';
+import { DriveThruSystem } from './world/DriveThruSystem';
 import { OpeningCinematic } from './world/OpeningCinematic';
 import { PathfindingGrid } from './world/Pathfinding';
 import { buildStoreItemMesh } from './world/PlaceableFactory';
@@ -91,6 +92,7 @@ class MyCafeApp {
   private readonly staff: StaffManager;
   private readonly delivery: DeliveryManager;
   private readonly city: CityIntersection;
+  private readonly driveThru: DriveThruSystem;
   private readonly eventBannerEl = document.getElementById('event-banner');
   private activeWorldEvent: WorldEventType = 'none';
 
@@ -210,6 +212,35 @@ class MyCafeApp {
     };
     this.engine.scene.add(this.city.group);
 
+    this.driveThru = new DriveThruSystem({
+      onUnlockAttempt: () => {
+        if (this.level < ECONOMY_CONFIG.driveThruUnlockLevel) return false;
+        if (this.economy.money < ECONOMY_CONFIG.driveThruUnlockCost) {
+          this.audio.playError();
+          this.hud.showToast(`Butuh $${ECONOMY_CONFIG.driveThruUnlockCost} untuk membuka Drive-Thru.`);
+          return false;
+        }
+        this.economy.money = Math.round((this.economy.money - ECONOMY_CONFIG.driveThruUnlockCost) * 100) / 100;
+        this.hud.setMoney(this.economy.money);
+        this.audio.playLevelUpFanfare();
+        this.hud.showToast('Drive-Thru resmi dibuka!');
+        this.persistSave();
+        return true;
+      },
+      onOrderServed: (drink, price, tip) => {
+        this.completePayment(price, tip, drink, 'Drive-Thru', this.cafeRoom.positions.register);
+      },
+      onCarTimeout: () => {
+        this.economy.recordMissedOrder();
+        this.rating = Math.max(1.0, Math.round((this.rating - 0.15) * 10) / 10);
+        this.hud.setRating(this.rating);
+        this.audio.playError();
+        this.hud.showToast('Mobil Drive-Thru pergi karena menunggu terlalu lama.');
+      },
+      onShowToast: (msg) => this.hud.showToast(msg),
+    });
+    this.engine.scene.add(this.driveThru.group);
+
     this.delivery = new DeliveryManager({
       onDeliveryComplete: (item) => {
         this.audio.playDoorBell(this.cafeRoom.positions.door);
@@ -263,6 +294,9 @@ class MyCafeApp {
       this.interactions.register(item);
     }
     for (const item of this.city.interactables) {
+      this.interactions.register(item);
+    }
+    for (const item of this.driveThru.interactables) {
       this.interactions.register(item);
     }
 
@@ -536,6 +570,7 @@ class MyCafeApp {
     if (saved.customMenu) {
       this.menuMgrUI.setMenu(saved.customMenu);
     }
+    this.driveThru.setUnlocked(saved.driveThruUnlocked);
 
     for (const p of this.placedItems) {
       const def = STORE_CATALOG.find((i) => i.id === p.itemId);
@@ -560,7 +595,7 @@ class MyCafeApp {
 
   private persistSave(): void {
     void this.saveSystem.save({
-      schemaVersion: 5,
+      schemaVersion: 6,
       savedAt: Date.now(),
       money: this.economy.money,
       loanDebt: this.economy.loanDebt,
@@ -576,6 +611,7 @@ class MyCafeApp {
       staff: this.staff.getRecords(),
       firstHireSeen: this.firstHireSeen,
       customMenu: this.menuMgrUI.getMenu(),
+      driveThruUnlocked: this.driveThru.isUnlocked(),
     });
   }
 
@@ -2040,6 +2076,7 @@ class MyCafeApp {
         // Update delivery pipeline (paused when modal/menu paused)
         this.delivery.update(dt);
         this.city.update(dt);
+        this.driveThru.update(dt, this.economy.phase === 'open');
 
         // Update oven timer hanya saat tidak pause
         this.oven.update(dt);

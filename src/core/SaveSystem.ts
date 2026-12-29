@@ -46,8 +46,8 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettingsSave = {
   muted: false,
 };
 
-export interface SaveDataV5 {
-  schemaVersion: 5;
+export interface SaveDataV6 {
+  schemaVersion: 6;
   savedAt: number;
   money: number;
   loanDebt: number;
@@ -63,6 +63,7 @@ export interface SaveDataV5 {
   staff: StaffSaveRecord[];
   firstHireSeen: boolean;
   customMenu: CustomMenuMap;
+  driveThruUnlocked: boolean;
 }
 
 const DB_NAME = 'my_cafe_db';
@@ -94,15 +95,15 @@ export class SaveSystem {
     });
   }
 
-  private migrate(raw: unknown): SaveDataV5 | null {
+  private migrate(raw: unknown): SaveDataV6 | null {
     if (!raw || typeof raw !== 'object') return null;
     const obj = raw as Record<string, unknown>;
     const version = Number(obj.schemaVersion ?? 1);
 
     const stockRaw = (obj.stock as Partial<Record<StockKey, number>>) ?? {};
     const menuRaw = (obj.customMenu as Partial<CustomMenuMap>) ?? {};
-    const base: SaveDataV5 = {
-      schemaVersion: 5,
+    const base: SaveDataV6 = {
+      schemaVersion: 6,
       savedAt: Number(obj.savedAt ?? Date.now()),
       money: Number(obj.money ?? 500),
       loanDebt: Number(obj.loanDebt ?? 0),
@@ -131,11 +132,12 @@ export class SaveSystem {
         americano: { ...DEFAULT_CUSTOM_MENU.americano, ...(menuRaw.americano ?? {}) },
         croissant: { ...DEFAULT_CUSTOM_MENU.croissant, ...(menuRaw.croissant ?? {}) },
       },
+      driveThruUnlocked: version >= 6 ? Boolean(obj.driveThruUnlocked) : false,
     };
     return base;
   }
 
-  public async load(): Promise<SaveDataV5 | null> {
+  public async load(): Promise<SaveDataV6 | null> {
     if (!this.db) return null;
     return new Promise((resolve) => {
       try {
@@ -149,7 +151,7 @@ export class SaveSystem {
     });
   }
 
-  public async save(data: SaveDataV5): Promise<boolean> {
+  public async save(data: SaveDataV6): Promise<boolean> {
     if (!this.db) return false;
     return new Promise((resolve) => {
       try {

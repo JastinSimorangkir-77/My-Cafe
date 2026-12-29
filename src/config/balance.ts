@@ -38,6 +38,14 @@ export const ECONOMY_CONFIG = {
   driveThruUnlockLevel: 8,
 } as const;
 
+export const DRIVE_THRU_CONFIG = {
+  maxQueue: 4,
+  spawnIntervalSec: 16.0,
+  patienceSec: 120,
+  priceMultiplier: 1.15,
+  xpReward: 24,
+} as const;
+
 export const STOCK_CONFIG = {
   initial: {
     beans: 18,

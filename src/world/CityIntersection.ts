@@ -62,6 +62,7 @@ export class CityIntersection {
 
   private readonly lampBulbs: THREE.MeshBasicMaterial[] = [];
   private readonly neonSigns: THREE.MeshStandardMaterial[] = [];
+  private readonly puddles: THREE.Mesh[] = [];
   private readonly birds: THREE.Group[] = [];
   private readonly rainLines: THREE.Points;
   private isRaining = false;
@@ -107,6 +108,7 @@ export class CityIntersection {
   public setRaining(active: boolean): void {
     this.isRaining = active;
     this.rainLines.visible = active;
+    this.puddles.forEach((p) => (p.visible = active));
   }
 
   public setNightNeon(isNight: boolean): void {
@@ -184,6 +186,46 @@ export class CityIntersection {
     sBack.position.set(0, 1.2, -0.55);
     shelter.add(sRoof, sBack);
     this.group.add(shelter);
+
+    // SPBU Mini & area parkir di sisi timur laut
+    const spbu = new THREE.Group();
+    spbu.position.set(27.5, 0, -2.5);
+    const spbuCanopy = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 0.45, 5.4),
+      new THREE.MeshStandardMaterial({ color: '#C44233', roughness: 0.55 })
+    );
+    spbuCanopy.position.y = 3.8;
+    spbu.add(spbuCanopy);
+    [-2.5, 2.5].forEach((px) => {
+      const col = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 3.8, 0.45),
+        new THREE.MeshStandardMaterial({ color: '#EFE5D6', roughness: 0.6 })
+      );
+      col.position.set(px, 1.9, 0);
+      spbu.add(col);
+    });
+    this.group.add(spbu);
+
+    // Genangan air reflektif saat hujan
+    const puddleMat = new THREE.MeshStandardMaterial({
+      color: '#6C8491',
+      roughness: 0.08,
+      metalness: 0.72,
+      transparent: true,
+      opacity: 0.6,
+    });
+    [
+      [-3.5, ROOM_CONFIG.depth / 2 + 8.5],
+      [4.2, ROOM_CONFIG.depth / 2 + 9.2],
+      [11.0, ROOM_CONFIG.depth / 2 + 12.0],
+    ].forEach(([px, pz]) => {
+      const puddle = new THREE.Mesh(new THREE.CircleGeometry(1.4, 14), puddleMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(px, -0.04, pz);
+      puddle.visible = false;
+      this.group.add(puddle);
+      this.puddles.push(puddle);
+    });
 
     // Kabel listrik di antara tiang jalan
     const cableMat = new THREE.LineBasicMaterial({ color: '#211B18' });

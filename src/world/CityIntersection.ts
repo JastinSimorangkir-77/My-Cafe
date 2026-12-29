@@ -56,6 +56,10 @@ export class CityIntersection {
   private readonly nsGreenMat: THREE.MeshBasicMaterial;
 
   private readonly lampBulbs: THREE.MeshBasicMaterial[] = [];
+  private readonly neonSigns: THREE.MeshStandardMaterial[] = [];
+  private readonly birds: THREE.Group[] = [];
+  private readonly rainLines: THREE.Points;
+  private isRaining = false;
   private readonly swayFoliage: THREE.Object3D[] = [];
   private readonly vehicles: VehicleAgent[] = [];
   private readonly pedestrians: PedestrianAgent[] = [];
@@ -82,13 +86,160 @@ export class CityIntersection {
 
     this.buildGroundAndRoads();
     this.buildCafePatioAndAwning();
+    this.buildDriveThruLaneReserve();
     this.buildRealisticBuildings();
+    this.buildIndonesianPropsAndPowerLines();
     this.buildParkAndStreetProps();
     this.buildDistantSkyline();
     this.buildTrafficLights();
+    this.spawnBirds();
+    this.rainLines = this.buildRainSystem();
     this.spawnVehicles();
     this.spawnPedestrians();
     this.syncLightColors();
+  }
+
+  public setRaining(active: boolean): void {
+    this.isRaining = active;
+    this.rainLines.visible = active;
+  }
+
+  public setNightNeon(isNight: boolean): void {
+    this.neonSigns.forEach((m) => {
+      m.emissiveIntensity = isNight ? 0.95 : 0.14;
+    });
+  }
+
+  private buildDriveThruLaneReserve(): void {
+    // Jalur drive-thru yang disiapkan di sisi barat kafe untuk Fase 6
+    const laneMat = new THREE.MeshStandardMaterial({ color: '#3E3936', roughness: 0.94 });
+    const lane = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 16.5), laneMat);
+    lane.rotation.x = -Math.PI / 2;
+    lane.position.set(-7.6, -0.04, 1.5);
+    this.group.add(lane);
+
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#E8C56C' });
+    [-2.5, 2.0, 6.2].forEach((az) => {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 1.4), arrowMat);
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(-7.6, -0.032, az);
+      this.group.add(strip);
+    });
+  }
+
+  private makeSignTexture(text: string, bg: string, fg: string): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 248, 56);
+    ctx.fillStyle = fg;
+    ctx.font = 'bold 26px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 128, 32);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private buildIndonesianPropsAndPowerLines(): void {
+    const names: Array<[number, number, number, string, string, string]> = [
+      [-13.5, 5.3, 4.4, 'NusaMart', '#C44233', '#FFF6EA'],
+      [-26.0, 6.3, 4.8, 'Bank Nusantara', '#24476E', '#F3E9DC'],
+      [-12.0, this.roadCenterZ + 9.6, 4.2, 'Bengkel Maju', '#2B1D16', '#FFD166'],
+      [1.0, this.roadCenterZ + 10.4, 3.8, 'Warung Bu Sari', '#7A8B6F', '#FFF6EA'],
+      [29.5, this.roadCenterZ - 8.2, 5.2, 'PT Cakrawala (Ex)', '#3E464C', '#D8E0E2'],
+    ];
+
+    names.forEach(([x, z, y, label, bg, fg]) => {
+      const mat = new THREE.MeshStandardMaterial({
+        map: this.makeSignTexture(label, bg, fg),
+        emissive: new THREE.Color(fg),
+        emissiveIntensity: 0.15,
+        roughness: 0.5,
+      });
+      this.neonSigns.push(mat);
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.05), mat);
+      board.position.set(x, y, z);
+      this.group.add(board);
+    });
+
+    // Halte bus kota kecil di trotoar timur
+    const shelter = new THREE.Group();
+    shelter.position.set(8.2, 0, ROOM_CONFIG.depth / 2 + 5.2);
+    const sMat = new THREE.MeshStandardMaterial({ color: '#3F4B4A', roughness: 0.55 });
+    const sRoof = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 1.4), sMat);
+    sRoof.position.y = 2.4;
+    const sBack = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.8, 0.1), sMat);
+    sBack.position.set(0, 1.2, -0.55);
+    shelter.add(sRoof, sBack);
+    this.group.add(shelter);
+
+    // Kabel listrik di antara tiang jalan
+    const cableMat = new THREE.LineBasicMaterial({ color: '#211B18' });
+    const polesX = [-11.0, -4.5, 4.8, 22.0];
+    for (let i = 0; i < polesX.length - 1; i++) {
+      const pts = [
+        new THREE.Vector3(polesX[i], 4.35, ROOM_CONFIG.depth / 2 + 6.4),
+        new THREE.Vector3((polesX[i] + polesX[i + 1]) / 2, 3.85, ROOM_CONFIG.depth / 2 + 6.4),
+        new THREE.Vector3(polesX[i + 1], 4.35, ROOM_CONFIG.depth / 2 + 6.4),
+      ];
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      this.group.add(new THREE.Line(lineGeo, cableMat));
+    }
+
+    // Batas peta alami (barrier proyek di ujung jalan barat & timur)
+    const coneMat = new THREE.MeshStandardMaterial({ color: '#E07A2F', roughness: 0.65 });
+    [-33.5, 37.5].forEach((bx) => {
+      for (let i = -2; i <= 2; i++) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.65, 6), coneMat);
+        cone.position.set(bx, 0.32, this.roadCenterZ + i * 1.9);
+        this.group.add(cone);
+      }
+    });
+  }
+
+  private spawnBirds(): void {
+    const birdMat = new THREE.MeshBasicMaterial({ color: '#2B1D16' });
+    for (let i = 0; i < 6; i++) {
+      const b = new THREE.Group();
+      const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.14), birdMat);
+      wingL.position.x = -0.16;
+      const wingR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.14), birdMat);
+      wingR.position.x = 0.16;
+      b.add(wingL, wingR);
+      b.position.set(-20 + i * 8, 9.5 + (i % 3) * 1.4, this.roadCenterZ - 4 + (i % 2) * 8);
+      this.group.add(b);
+      this.birds.push(b);
+    }
+  }
+
+  private buildRainSystem(): THREE.Points {
+    const count = 420;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 42;
+      pos[i * 3 + 1] = Math.random() * 14;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 34 + 8;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: '#C8DCE6',
+      size: 0.09,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.visible = false;
+    this.group.add(pts);
+    return pts;
   }
 
   /** Collider dinamis kendaraan agar pemain tidak menembus bodi mobil saat free-roam */
@@ -673,6 +824,26 @@ export class CityIntersection {
     });
     const lampPulse = 0.96 + Math.sin(this.ambientTime * 4.2) * 0.04;
     this.lampBulbs.forEach((m) => m.color.setRGB(1 * lampPulse, 0.88 * lampPulse, 0.65 * lampPulse));
+
+    // Burung terbang melingkar pelan
+    this.birds.forEach((b, idx) => {
+      b.position.x += dt * (1.8 + (idx % 3) * 0.45);
+      if (b.position.x > 36) b.position.x = -32;
+      const flap = Math.sin(this.ambientTime * 8 + idx) * 0.45;
+      b.children[0].rotation.z = flap;
+      b.children[1].rotation.z = -flap;
+    });
+
+    // Hujan deras turun
+    if (this.isRaining) {
+      const attr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < attr.count; i++) {
+        let y = attr.getY(i) - dt * 16;
+        if (y < 0) y = 13 + Math.random() * 2;
+        attr.setY(i, y);
+      }
+      attr.needsUpdate = true;
+    }
 
     // 3. Kendaraan mematuhi garis stop & lampu rem
     const ewCanGo = this.phase === 'ew_green';

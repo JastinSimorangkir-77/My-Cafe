@@ -17,7 +17,7 @@ const SCENES: CinematicSceneBeat[] = [
   {
     title: '1. Hari Terakhir',
     subtitle: '“Maaf, perusahaan harus melakukan pengurangan karyawan.” Surat itu menutup satu bab hidupku.',
-    durationSec: 7.5,
+    durationSec: 9.5,
     mood: 'somber',
     cameraFrom: new THREE.Vector3(1.1, 1.5, 1.2),
     cameraTo: new THREE.Vector3(0.45, 1.32, 0.3),
@@ -28,7 +28,7 @@ const SCENES: CinematicSceneBeat[] = [
   {
     title: '2. Sunyi',
     subtitle: 'Malam itu hanya terdengar detak jam. Sisa tabungan di meja terasa begitu tipis.',
-    durationSec: 7.0,
+    durationSec: 9.0,
     mood: 'silent',
     cameraFrom: new THREE.Vector3(-2.4, 1.55, 2.2),
     cameraTo: new THREE.Vector3(-1.8, 1.48, 1.4),
@@ -39,7 +39,7 @@ const SCENES: CinematicSceneBeat[] = [
   {
     title: '3. Melepas',
     subtitle: 'Motor, TV, dan barang kesayangan dilepas satu per satu. Semua demi satu kesempatan baru.',
-    durationSec: 7.5,
+    durationSec: 9.5,
     mood: 'somber',
     cameraFrom: new THREE.Vector3(3.4, 1.9, 2.8),
     cameraTo: new THREE.Vector3(2.2, 1.55, 0.9),
@@ -50,7 +50,7 @@ const SCENES: CinematicSceneBeat[] = [
   {
     title: '4. Ruko Kosong',
     subtitle: 'Pintu dibuka perlahan. Cahaya pagi menembus debu di ruangan yang masih sunyi.',
-    durationSec: 7.5,
+    durationSec: 10.0,
     mood: 'cozy',
     cameraFrom: new THREE.Vector3(0.0, 1.58, 5.1),
     cameraTo: new THREE.Vector3(0.0, 1.62, 2.6),
@@ -61,7 +61,7 @@ const SCENES: CinematicSceneBeat[] = [
   {
     title: '5. Mulai dari Nol',
     subtitle: 'Meja dirapikan, mesin kopi menyala hangat. Papan “My Cafe” akhirnya bersinar.',
-    durationSec: 8.0,
+    durationSec: 10.0,
     mood: 'cozy',
     cameraFrom: new THREE.Vector3(-2.2, 1.75, 3.0),
     cameraTo: new THREE.Vector3(0.0, 1.62, 2.75),

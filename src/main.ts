@@ -29,6 +29,11 @@ import {
 } from './core/GraphicsSettings';
 import { OrderSystem, type BrewQuality } from './core/OrderSystem';
 import { SaveSystem, type PlacedItemSave } from './core/SaveSystem';
+import {
+  REGULAR_DIALOGUES,
+  StoryEventSystem,
+  type WorldEventType,
+} from './core/StoryEventSystem';
 import { TutorialSystem } from './core/TutorialSystem';
 import { WarmerOvenSystem } from './core/WarmerOvenSystem';
 import { ParticleSystem } from './effects/ParticleSystem';
@@ -48,6 +53,7 @@ import { InteractionSystem } from './interaction/InteractionSystem';
 import { FirstPersonHands } from './player/FirstPersonHands';
 import { PlayerController } from './player/PlayerController';
 import { HudUI } from './ui/HudUI';
+import { DialogueUI } from './ui/DialogueUI';
 import { MenuManagerUI } from './ui/MenuManagerUI';
 import { MobileControls } from './ui/MobileControls';
 import { OvenUI } from './ui/OvenUI';
@@ -80,9 +86,13 @@ class MyCafeApp {
   private readonly ovenUI: OvenUI;
   private readonly staffUI: StaffUI;
   private readonly menuMgrUI: MenuManagerUI;
+  private readonly dialogueUI: DialogueUI;
+  private readonly storyEvents: StoryEventSystem;
   private readonly staff: StaffManager;
   private readonly delivery: DeliveryManager;
   private readonly city: CityIntersection;
+  private readonly eventBannerEl = document.getElementById('event-banner');
+  private activeWorldEvent: WorldEventType = 'none';
 
   private readonly engine: Engine;
   private readonly cafeRoom: ReturnType<typeof buildCafeRoom>;
@@ -389,6 +399,81 @@ class MyCafeApp {
       onUiSound: () => this.audio.playUiClick(),
     });
 
+    this.dialogueUI = new DialogueUI({
+      onChoose: (node, choice) => {
+        this.rating = Math.max(1.0, Math.min(5.0, Math.round((this.rating + choice.ratingDelta) * 100) / 100));
+        this.hud.setRating(this.rating);
+        if (choice.tipBonus > 0) {
+          this.economy.money = Math.round((this.economy.money + choice.tipBonus) * 100) / 100;
+          this.hud.setMoney(this.economy.money);
+        }
+        this.storyEvents.addRelation(node.speaker, choice.relationDelta);
+        this.persistSave();
+      },
+      onClose: () => {
+        this.isModalOpen = false;
+        if (this.isPlaying) {
+          this.player.setActive(true);
+          this.input.setActive(true);
+          this.mobileControls.setVisible(this.isMobile);
+          if (!this.isMobile) this.requestDesktopPointerLock();
+        }
+      },
+      onUiSound: () => this.audio.playUiClick(),
+    });
+
+    this.storyEvents = new StoryEventSystem({
+      onWarning: (label, sec) => {
+        if (this.eventBannerEl) {
+          this.eventBannerEl.textContent = `Peringatan (${sec}s): ${label}`;
+          this.eventBannerEl.classList.remove('hidden');
+        }
+      },
+      onEventStart: (type, label) => {
+        this.activeWorldEvent = type;
+        if (this.eventBannerEl) {
+          this.eventBannerEl.textContent = `Event Aktif: ${label}`;
+          this.eventBannerEl.classList.remove('hidden');
+        }
+        if (type === 'hujan') this.city.setRaining(true);
+        if (type === 'food_critic') {
+          this.openDialogueNode(REGULAR_DIALOGUES[2]);
+        }
+        this.hud.showToast(`Event dimulai: ${label}!`);
+      },
+      onEventEnd: (type) => {
+        this.activeWorldEvent = 'none';
+        if (type === 'hujan') this.city.setRaining(false);
+        this.eventBannerEl?.classList.add('hidden');
+        this.hud.showToast('Suasana kota kembali normal.');
+      },
+    });
+
+    // Tombol Game Baru & Reset Data di menu utama
+    document.getElementById('btn-new-game')?.addEventListener('click', () => {
+      if (window.confirm('Mulai Game Baru? Progres sebelumnya akan diganti.')) {
+        void this.saveSystem.clear();
+        try {
+          localStorage.removeItem(INTRO_SEEN_KEY);
+          localStorage.removeItem('my_cafe_tutorial_done_v1');
+        } catch {
+          // Abaikan
+        }
+        window.location.reload();
+      }
+    });
+    document.getElementById('btn-reset-data')?.addEventListener('click', () => {
+      if (window.confirm('Reset seluruh data tersimpan di browser?')) {
+        void this.saveSystem.clear();
+        try {
+          localStorage.clear();
+        } catch {
+          // Abaikan
+        }
+        window.location.reload();
+      }
+    });
+
     this.placeRotateBtn.addEventListener('click', () => this.rotatePlacement());
     this.placeStoreBtn.addEventListener('click', () => this.storeEditingItemToInventory());
     this.placeSellBtn.addEventListener('click', () => this.sellEditingItem());
@@ -438,6 +523,12 @@ class MyCafeApp {
     this.hud.setLevel(this.level, this.xp / xpForNextLevel(this.level));
     this.hud.setRating(this.rating);
     this.hud.setDayPhase(this.economy.day, this.economy.phase);
+    // Save lama tidak dipaksa menonton opening cinematic
+    try {
+      localStorage.setItem(INTRO_SEEN_KEY, '1');
+    } catch {
+      // Abaikan
+    }
     this.hud.showToast('Data cafe sebelumnya berhasil dimuat.');
   }
 
@@ -649,6 +740,15 @@ class MyCafeApp {
   }
 
   // ==================== KARYAWAN & AI ====================
+  private openDialogueNode(node: (typeof REGULAR_DIALOGUES)[number]): void {
+    this.isModalOpen = true;
+    this.player.setActive(false);
+    this.input.setActive(false);
+    this.mobileControls.setVisible(false);
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock?.();
+    this.dialogueUI.openDialogue(node);
+  }
+
   private openMenuMgrModal(): void {
     this.audio.unlock();
     this.isModalOpen = true;
@@ -1735,7 +1835,14 @@ class MyCafeApp {
       this.input.setActive(false);
       this.mobileControls.setVisible(false);
       if (document.pointerLockElement === this.canvas) document.exitPointerLock?.();
-      this.hud.showLevelUp(this.level, bonus, decoDef?.name ?? 'Paket Dekorasi', this.reducedMotion);
+      const beat = this.storyEvents.checkStoryBeat(this.level);
+      if (beat) {
+        this.economy.money += beat.bonusMoney;
+        this.hud.setMoney(this.economy.money);
+        this.dialogueUI.openStoryBeat(beat);
+      } else {
+        this.hud.showLevelUp(this.level, bonus, decoDef?.name ?? 'Paket Dekorasi', this.reducedMotion);
+      }
     }
     this.hud.setLevel(this.level, this.xp / xpForNextLevel(this.level));
 
@@ -1826,12 +1933,14 @@ class MyCafeApp {
       }
 
       if (this.cinematic.isActive()) {
+        this.engine.setGradingMood('flashback');
         this.cinematic.update(dt, this.engine.camera);
         this.hands.update(dt, 0, false);
       } else if (this.isPlaying && !this.isModalOpen) {
         if (this.economy.phase === 'open') {
           this.gameHour += (TIME_CONFIG.gameMinutesPerSecond * dt) / 60;
           const inRush =
+            this.activeWorldEvent === 'jam_sibuk' ||
             (this.gameHour >= CUSTOMER_CONFIG.morningRushStart && this.gameHour <= CUSTOMER_CONFIG.morningRushEnd) ||
             (this.gameHour >= CUSTOMER_CONFIG.afternoonRushStart && this.gameHour <= CUSTOMER_CONFIG.afternoonRushEnd);
           this.audio.setMusicMood(inRush ? 'jam_sibuk' : 'buka');
@@ -1842,6 +1951,25 @@ class MyCafeApp {
         } else {
           this.audio.setMusicMood(this.economy.phase === 'closed' ? 'tutup' : 'cozy');
         }
+
+        // Dynamic Color Grading mood (UI & teks tidak ikut terpengaruh)
+        const isNight = this.gameHour >= 18.5;
+        this.city.setNightNeon(isNight);
+        if (this.activeWorldEvent === 'hujan') {
+          this.engine.setGradingMood('hujan');
+        } else if (this.activeWorldEvent === 'mati_listrik') {
+          this.engine.setGradingMood('malam');
+        } else if (this.gameHour < 10.5) {
+          this.engine.setGradingMood('pagi');
+        } else if (this.gameHour < 16.0) {
+          this.engine.setGradingMood('siang');
+        } else if (this.gameHour < 18.5) {
+          this.engine.setGradingMood('sore');
+        } else {
+          this.engine.setGradingMood('malam');
+        }
+
+        this.storyEvents.update(dt, this.economy.phase === 'open');
 
         // Progress brewing timing window
         if (this.isBrewing) {
@@ -1923,6 +2051,7 @@ class MyCafeApp {
       }
 
       this.cafeRoom.update(dt, this.gameHour, this.engine.quality === 'low');
+      this.engine.updateGrading(dt);
       this.particles.update(dt);
       this.hud.update(dt);
       this.engine.render();

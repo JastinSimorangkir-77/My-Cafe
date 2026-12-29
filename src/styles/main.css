@@ -1747,6 +1747,68 @@ body,
   }
 }
 
+/* ==================== FASE 5: EVENTS, DIALOGUE, VIGNETTE ==================== */
+.vignette-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  background: radial-gradient(circle, rgba(0, 0, 0, 0) 62%, rgba(28, 18, 12, 0.34) 100%);
+}
+
+.event-banner {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top) + 52px));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--coffee-dark);
+  color: #ffd7a3;
+  border: 2px solid var(--terracotta);
+  border-radius: 99px;
+  padding: 6px 16px;
+  font-size: 12.5px;
+  font-weight: 800;
+  z-index: 22;
+  pointer-events: none;
+}
+
+.dialogue-card {
+  text-align: left;
+}
+
+.dialogue-text {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1.5;
+  margin: 0 0 14px;
+}
+
+.dialogue-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.dialogue-choice-btn {
+  text-align: left;
+  width: 100%;
+}
+
+.dialogue-reply {
+  background: var(--cream-dim);
+  border: 2px solid var(--sage-dark);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  margin: 0 0 12px;
+}
+
+.danger-text {
+  color: var(--terracotta-dark);
+}
+
 /* ==================== PORTRAIT GUARD ==================== */
 .rotate-overlay {
   display: none;

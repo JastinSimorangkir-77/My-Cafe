@@ -79,6 +79,7 @@
       </div>
 
       <div id="hud-holding" class="hud-holding hidden"></div>
+      <div id="event-banner" class="event-banner hidden"></div>
 
       <!-- Subtle center reticle & contextual interaction prompt -->
       <div class="reticle-wrap">
@@ -265,6 +266,20 @@
       </div>
     </div>
 
+    <!-- Branching Dialogue / Story Beat Modal -->
+    <div id="modal-dialogue" class="overlay-menu hidden">
+      <div class="menu-card modal-wide dialogue-card">
+        <div class="menu-badge" id="dialogue-role">PELANGGAN TETAP</div>
+        <h2 class="modal-title" id="dialogue-speaker">Nadia</h2>
+        <p class="dialogue-text" id="dialogue-text"></p>
+        <div id="dialogue-choices" class="dialogue-choices"></div>
+        <p id="dialogue-reply" class="dialogue-reply hidden"></p>
+        <div class="pos-footer-actions">
+          <button type="button" id="btn-dialogue-close" class="btn-primary btn-sm hidden">Tutup</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Cash Register / Restock / Day Cycle Modal -->
     <div id="modal-pos" class="overlay-menu hidden">
       <div class="menu-card modal-wide">
@@ -301,10 +316,14 @@
           Layani pelanggan takeaway & dine-in, giling kopi, jaga timing seduh, dan kelola stok harian.
         </p>
         <div class="menu-buttons">
-          <button type="button" id="btn-play" class="btn-primary">Mulai Main</button>
+          <button type="button" id="btn-play" class="btn-primary">Lanjutkan</button>
           <div class="menu-sub-buttons">
             <button type="button" id="btn-replay-story" class="btn-secondary">Putar Cerita</button>
             <button type="button" id="btn-replay-tutorial" class="btn-secondary">Panduan</button>
+          </div>
+          <div class="menu-sub-buttons">
+            <button type="button" id="btn-new-game" class="btn-secondary">Game Baru</button>
+            <button type="button" id="btn-reset-data" class="btn-secondary danger-text">Reset Data</button>
           </div>
         </div>
         <div class="menu-hints">

@@ -58,6 +58,7 @@ export interface CafeRoomBuildResult {
     espresso: THREE.Vector3;
     register: THREE.Vector3;
     oven: THREE.Vector3;
+    sink: THREE.Vector3;
   };
   update: (dt: number, gameHour: number, isLowQuality: boolean) => void;
   setDoorColliderActive: (active: boolean) => void;
@@ -800,12 +801,14 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
   faucetSpout.position.set(0, 0.31, -0.1);
   sinkGroup.add(faucetSpout);
 
+  const sinkWorldPos = new THREE.Vector3(-2.15, backBarH + 0.25, backBarZ);
+
   interactables.push({
     id: 'sink',
     label: 'Wastafel',
     object: sinkGroup,
     getVerb: (holding) => (holding === 'cup_dirty' ? 'Cuci' : 'Sentuh'),
-    interact: (ctx) => hooks.onSinkInteract(ctx, new THREE.Vector3(-2.15, backBarH + 0.25, backBarZ)),
+    interact: (ctx) => hooks.onSinkInteract(ctx, sinkWorldPos),
   });
 
   // 8) Trash Bin next to Back Bar (discard wrong item)
@@ -1239,6 +1242,7 @@ export function buildCafeRoom(hooks: RoomStationHooks): CafeRoomBuildResult {
       espresso: espressoWorldPos,
       register: registerWorldPos,
       oven: ovenWorldPos,
+      sink: sinkWorldPos,
     },
     update,
     setDoorColliderActive,

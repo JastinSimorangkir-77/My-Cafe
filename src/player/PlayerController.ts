@@ -28,7 +28,7 @@ export class PlayerController {
   private verticalVelocity = 0;
   private jumpOffset = 0;
   private seated = false;
-  private seatTargetY = PLAYER_CONFIG.eyeHeight;
+  private seatTargetY: number = PLAYER_CONFIG.eyeHeight;
   private active = false;
 
   constructor(camera: THREE.PerspectiveCamera) {

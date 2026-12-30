@@ -4,7 +4,6 @@ import {
   STAFF_AI_CONFIG,
   STAFF_CONFIG,
   type StaffCandidateDef,
-  type StaffRoleKey,
 } from '../config/balance';
 import type { TaskQueue, StaffTask } from '../ai/TaskQueue';
 import type { StaffSaveRecord } from '../core/SaveSystem';

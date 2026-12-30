@@ -91,7 +91,7 @@ export class DeliveryManager {
     for (const p of this.parcels.values()) {
       if (p.dropProgress < 1) {
         p.dropProgress = Math.min(1, p.dropProgress + dt * 2.4);
-        const t = p.dropProgress;
+        let t = p.dropProgress;
         // Ease-out bounce
         const n1 = 7.5625;
         const d1 = 2.75;
